@@ -41,27 +41,27 @@
 
 ## 版本兼容性
 
-当前 `v0.2.8` 锁定 DeepSeek Harness `0.2.1-alpha.1` 运行时：
+当前 `v0.2.9` 面向 DeepSeek Harness `0.2.1-alpha.x` 运行时，只声明最低 peer 版本：
 
-- `@deepseek-ai/cordis`：`~4.0.5-alpha.1`
-- `@deepseek-ai/dsh-credentials`：`0.2.1-alpha.1`
-- `@deepseek-ai/dsh-typert-protocol`：`0.2.1-alpha.1`
+- `@deepseek-ai/cordis`：`^4.0.5-alpha.2`
+- `@deepseek-ai/dsh-credentials`：`^0.2.1-alpha.4`
+- `@deepseek-ai/dsh-typert-protocol`：`^0.2.1-alpha.4`
 
-安装前请确认目标 DSH profile 提供这些 peer 版本；不兼容的版本不应通过忽略 peer 依赖警告强行安装。
+安装前请确认目标 DSH profile 提供的 peer 版本不低于以上要求；不兼容的大版本不应通过忽略 peer 依赖警告强行安装。
 
 ## 安装（Git tag）
 
-`v0.2.8` 尚未发布到 npm。可在目标机器使用 Git tag 安装：
+`v0.2.9` 尚未发布到 npm。可在目标机器使用 Git tag 安装：
 
 ```powershell
 # dsh 会将 bundle 安装到指定 profile；按你的实际 profile 名替换 web。
-dsh plugin --profile web add https://github.com/JackGuo0310/dsh-anywhere.git#v0.2.8
+dsh plugin --profile web add https://github.com/JackGuo0310/dsh-anywhere.git#v0.2.9
 ```
 
 也可先克隆该 tag 并从本地目录安装：
 
 ```powershell
-git clone --branch v0.2.8 --depth 1 https://github.com/JackGuo0310/dsh-anywhere.git
+git clone --branch v0.2.9 --depth 1 https://github.com/JackGuo0310/dsh-anywhere.git
 dsh plugin --profile web add .\dsh-anywhere
 ```
 
@@ -105,6 +105,7 @@ npm test
 - FRP 公网隧道已端到端验证（`v0.2.6`）：Cloudflare → nginx:443 → frps:80 → frpc → 网关 `127.0.0.1:4173` 全链路打通，`https://<子域名>` 显示登录页并可进入 DSH。取消隧道开关后 `frpc` 进程退出、`frps` 返回其默认 404（请求未到达网关），这与开关失效时的网关 421 明显不同；启动、重启、撤销所有会话三个按钮均实测有效。`v0.1.x` 的 `listenHost`/`mode` 配置已自动迁移为新的 `listeners`/`tunnelEnabled`。
 - `v0.2.7` 修复启用公网隧道后 LAN/Tailscale 入口登录失败：Origin 校验曾把来源钉死到 `publicBaseUrl`，导致非公网入口的同源写请求被拒。现改为 Origin 只需匹配请求实际到达且已绑定的入口，入口之间仍由 Host 白名单与按 authority 分键的会话隔离。该场景已由集成测试覆盖，并在真实 `web` profile 中复测：Tailscale 与公网隧道两个入口同时可用。
 - `v0.2.8` 修掉设置页版本徽标长期停在 `v0.2.6` 的问题：它此前是 `src/client-module.ts` 里手写的常量，bump 版本号不会自动跟随。改为构建时从 `package.json` 生成 `src/version.generated.ts`，与 `src/locale.generated.ts` 一并入库；`npm run check`、`npm run build` 与 52/52 测试通过。
+- `v0.2.9` 把 peer 依赖从精确钉死（`~4.0.5-alpha.1` / `0.2.1-alpha.1`）放宽为最低版本声明（`^4.0.5-alpha.2` / `^0.2.1-alpha.4`），使插件不再随每个 alpha 重新发版。配合 DSH `0.2.1-alpha.4` 验证 `npm run build` 与 52/52 测试通过。
 
 ## 已知限制
 

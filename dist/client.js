@@ -224,7 +224,7 @@
   };
 
   // src/version.generated.ts
-  var pluginVersion = "0.2.8";
+  var pluginVersion = "0.2.9";
 
   // src/client-module.ts
   var sectionId = "dsh-remote-access";
