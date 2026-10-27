@@ -16,11 +16,17 @@ export declare class RemoteAccessService extends TypertRemoteService {
     private tunnel;
     constructor(ctx: Context, config: RemoteAccessConfig);
     start(): Promise<void>;
-    /** The plugin was disposed: stop managed children now, but let a remount re-adopt the gateway. */
+    /** The plugin was disposed: stop managed children now, but let a remount re-adopt them. */
     release(): void;
     stop(): Promise<void>;
     status(): Promise<unknown>;
     saveConfig(request: FullConfigRequest): Promise<unknown>;
+    /**
+     * Ticking "start with DSH" has to take effect on the save that ticks it, not at the next DSH
+     * restart. The remount may also have left no child behind, so the tunnel is adopted here and
+     * the settings page reads the real state from status().
+     */
+    private startSavedTunnel;
     secretStatus(): Promise<unknown>;
     discoverNetwork(): Promise<unknown>;
     detectTailscale(): Promise<unknown>;

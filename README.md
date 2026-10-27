@@ -41,7 +41,7 @@
 
 ## 版本兼容性
 
-当前 `v0.2.9` 面向 DeepSeek Harness `0.2.1-alpha.x` 运行时，只声明最低 peer 版本：
+当前 `v0.2.10` 面向 DeepSeek Harness `0.2.1-alpha.x` 运行时，只声明最低 peer 版本：
 
 - `@deepseek-ai/cordis`：`^4.0.5-alpha.2`
 - `@deepseek-ai/dsh-credentials`：`^0.2.1-alpha.4`
@@ -51,17 +51,17 @@
 
 ## 安装（Git tag）
 
-`v0.2.9` 尚未发布到 npm。可在目标机器使用 Git tag 安装：
+`v0.2.10` 尚未发布到 npm。可在目标机器使用 Git tag 安装：
 
 ```powershell
 # dsh 会将 bundle 安装到指定 profile；按你的实际 profile 名替换 web。
-dsh plugin --profile web add https://github.com/JackGuo0310/dsh-anywhere.git#v0.2.9
+dsh plugin --profile web add https://github.com/JackGuo0310/dsh-anywhere.git#v0.2.10
 ```
 
 也可先克隆该 tag 并从本地目录安装：
 
 ```powershell
-git clone --branch v0.2.9 --depth 1 https://github.com/JackGuo0310/dsh-anywhere.git
+git clone --branch v0.2.10 --depth 1 https://github.com/JackGuo0310/dsh-anywhere.git
 dsh plugin --profile web add .\dsh-anywhere
 ```
 
@@ -106,6 +106,7 @@ npm test
 - `v0.2.7` 修复启用公网隧道后 LAN/Tailscale 入口登录失败：Origin 校验曾把来源钉死到 `publicBaseUrl`，导致非公网入口的同源写请求被拒。现改为 Origin 只需匹配请求实际到达且已绑定的入口，入口之间仍由 Host 白名单与按 authority 分键的会话隔离。该场景已由集成测试覆盖，并在真实 `web` profile 中复测：Tailscale 与公网隧道两个入口同时可用。
 - `v0.2.8` 修掉设置页版本徽标长期停在 `v0.2.6` 的问题：它此前是 `src/client-module.ts` 里手写的常量，bump 版本号不会自动跟随。改为构建时从 `package.json` 生成 `src/version.generated.ts`，与 `src/locale.generated.ts` 一并入库；`npm run check`、`npm run build` 与 52/52 测试通过。
 - `v0.2.9` 把 peer 依赖从精确钉死（`~4.0.5-alpha.1` / `0.2.1-alpha.1`）放宽为最低版本声明（`^4.0.5-alpha.2` / `^0.2.1-alpha.4`），使插件不再随每个 alpha 重新发版。配合 DSH `0.2.1-alpha.4` 验证 `npm run build` 与 52/52 测试通过。
+- `v0.2.10` 修复「随 DSH 启动隧道」只在插件启动时读取、保存时却不生效的问题：勾选后如果 DSH 已在运行，保存只写入 `cordis.patch.yml`，托管 `frpc` 不会启动，公网随即返回 `frps` 默认 404（服务端没有该域名的代理）。现在保存时若配置要求隧道自启，就在保存过程中直接拉起子进程；同时把隧道纳入与网关相同的宿主单例，配置保存引起的重新挂载改为复用同一个子进程，不再反复杀灭/重生 `frpc`。新增一条覆盖「保存即启动」与「重挂载复用同一 pid」的测试，53/53 通过。
 
 ## 已知限制
 

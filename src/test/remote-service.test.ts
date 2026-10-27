@@ -298,3 +298,51 @@ test('full configuration rejects invalid public tunnel settings before persisten
   const service = new RemoteAccessService(ctx, assertSafeConfig({ adminPasswordSecretRef: 'DSH_REMOTE_ADMIN_HASH' }))
   await assert.rejects(() => service.saveConfig({ config: { mode: 'tunnel', publicBaseUrl: 'http://unsafe.example.com', adminPasswordSecretRef: 'DSH_REMOTE_ADMIN_HASH' } }), /HTTPS publicBaseUrl/)
 })
+
+test('saving "start with DSH" starts the tunnel on that save and a remount re-adopts it', async () => {
+  const port = await freePort()
+  const values = new Map([['DSH_REMOTE_ADMIN_HASH', 'configured-hash']])
+  const configEditor = {
+    entries: () => [{ options: { id: 'dsh-remote-access' } }],
+    async edit(_entry: unknown, change: (current: Record<string, unknown>) => Record<string, unknown>) { change({}) },
+  }
+  const mount = () => {
+    const ctx = new Context()
+    const credentials = {
+      async resolve(ref: string) { const value = values.get(ref); return value ? { value } : undefined },
+      async describe(ref: string) { return { configured: values.has(ref), writable: true } },
+      async set(ref: string, value: string) { values.set(ref, value) },
+    }
+    ;(ctx as unknown as { get(name: string): unknown }).get = (name: string) => name === 'credentials'
+      ? credentials
+      : name === 'configEditor' ? configEditor
+        : name === 'connection' ? { authenticatedUrl: (url: string) => `${url}?token=test` }
+          : undefined
+    return new RemoteAccessService(ctx, assertSafeConfig(config))
+  }
+  const config = {
+    enabled: true,
+    listenPort: port,
+    listeners: { local: true, lan: false, tailscale: false },
+    adminPasswordSecretRef: 'DSH_REMOTE_ADMIN_HASH',
+    tunnelEnabled: true,
+    publicBaseUrl: 'https://dsh.example.com',
+    customCommandEnabled: true,
+    customCommand: { command: process.execPath, args: ['-e', 'setTimeout(() => {}, 60000)'] },
+  }
+  const first = mount()
+  try {
+    await first.saveConfig({ config })
+    const started = (await first.status() as { tunnel?: { state: string, pid?: number } }).tunnel
+    assert.equal(started?.state, 'running', 'the save that enables it must start the child')
+    // A configuration save disposes and re-applies the plugin: the child must survive that.
+    first.release()
+    const second = mount()
+    await second.start()
+    const adopted = (await second.status() as { tunnel?: { state: string, pid?: number } }).tunnel
+    assert.equal(adopted?.pid, started?.pid, 'a remount re-adopts the running child')
+    await second.stop()
+  } finally {
+    await first.stop()
+  }
+})

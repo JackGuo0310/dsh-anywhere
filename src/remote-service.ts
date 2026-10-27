@@ -2,6 +2,7 @@
 import { assertSafeConfig, resolveBindAddresses, type RemoteAccessConfig } from './config.js'
 import { FrpTunnelProvider } from './tunnel/frp.js'
 import { CustomCommandTunnelProvider } from './tunnel/custom-command.js'
+import { adoptTunnel, hostedTunnel, releaseTunnel, shutdownTunnel, tunnelKey } from './tunnel/host.js'
 import type { TunnelProvider } from './tunnel/types.js'
 import { reconcileGateway, releaseGateway, shutdownGateway } from './gateway/host.js'
 import type { RemoteGateway } from './gateway/remote-gateway.js'
@@ -43,6 +44,11 @@ function optionalSecret(value: unknown): string | undefined {
   return typeof value === 'string' && value.length ? value : undefined
 }
 
+/** Whether a saved configuration asks for the tunnel to run by itself. */
+function startsWithDsh(config: RemoteAccessConfig): boolean {
+  return config.frp?.startWithDsh === true || config.customCommandEnabled === true
+}
+
 
 
 /** Host RPC surface. It never returns passwords, password hashes, tokens, or credential references. */
@@ -62,40 +68,41 @@ export class RemoteAccessService extends TypertRemoteService {
     // The gateway outlives a configuration remount; only the addresses that changed rebind.
     this.gateway = await reconcileGateway(this.config, passwordHash, authenticatedUrl)
     try {
-      this.tunnel = await this.createTunnel()
-      if (this.tunnel && (this.config.frp?.startWithDsh || this.config.customCommandEnabled)) await this.tunnel.start()
+      this.tunnel = await adoptTunnel(tunnelKey(this.config), () => this.createTunnel())
+      if (this.tunnel && startsWithDsh(this.config)) await this.tunnel.start()
     } catch (error) {
       try { await this.stop() } catch { /* Preserve the startup failure. */ }
       throw error
     }
   }
 
-  /** The plugin was disposed: stop managed children now, but let a remount re-adopt the gateway. */
+  /** The plugin was disposed: stop managed children now, but let a remount re-adopt them. */
   release(): void {
-    const tunnel = this.tunnel
     this.tunnel = undefined
     this.gateway = undefined
-    void tunnel?.stop()
+    releaseTunnel()
     releaseGateway()
   }
 
   async stop(): Promise<void> {
-    const tunnel = this.tunnel
     this.tunnel = undefined
     this.gateway = undefined
-    try { await tunnel?.stop() } finally { await shutdownGateway() }
+    try { await shutdownTunnel() } finally { await shutdownGateway() }
   }
 
   @Remote('status')
   async status(): Promise<unknown> {
     const passwordHash = this.gateway?.passwordRecord() ?? await this.loadPasswordHash()
+    // A remount hands the running child to the next instance, so read the host when this one
+    // was already disposed.
+    const tunnel = this.tunnel ?? hostedTunnel()
     return {
       configured: redactConfig(this.config),
       running: !!this.gateway,
       bound: this.gateway?.boundAuthorities() ?? [],
       addresses: this.gateway?.listenAddresses() ?? [],
       administratorConfigured: !!passwordHash,
-      tunnel: this.tunnel ? { id: this.tunnel.id, ...this.tunnel.status() } : undefined,
+      tunnel: tunnel ? { id: tunnel.id, ...tunnel.status() } : undefined,
     }
   }
 
@@ -110,12 +117,31 @@ export class RemoteAccessService extends TypertRemoteService {
       [next.frp?.stcpSecretRef, optionalSecret(secrets.stcpSecret)],
     ]
     for (const [ref, value] of secretWrites) if (ref && value) await this.credentials().set(ref, value)
+    // Resolve before the edit: reconciling the entry disposes this instance.
+    const token = next.frp?.authMethod === 'token' ? await this.resolveCredential(next.frp.tokenSecretRef) : undefined
+    const stcpSecret = next.frp?.transport === 'stcp' ? await this.resolveCredential(next.frp.stcpSecretRef) : undefined
     const editor = this.ctx.get('configEditor') as ConfigEditor | undefined
     if (!editor) throw new Error('DSH configuration editor is unavailable.')
     const entry = editor.entries().find((item) => item.options?.id === 'dsh-remote-access' || item.options?.name === '@dsh-community/dsh-remote-access')
     if (!entry) throw new Error('Remote access configuration entry was not found.')
     await editor.edit(entry, () => ({ ...next }))
+    await this.startSavedTunnel(next, token, stcpSecret)
     return { saved: true, secretsUpdated: secretWrites.filter(([ref, value]) => ref && value).length }
+  }
+
+  /**
+   * Ticking "start with DSH" has to take effect on the save that ticks it, not at the next DSH
+   * restart. The remount may also have left no child behind, so the tunnel is adopted here and
+   * the settings page reads the real state from status().
+   */
+  private async startSavedTunnel(config: RemoteAccessConfig, token?: string, stcpSecret?: string): Promise<void> {
+    try {
+      const tunnel = await adoptTunnel(tunnelKey(config), () => this.createTunnel(config, token, stcpSecret))
+      if (tunnel) this.tunnel = tunnel
+      if (tunnel && startsWithDsh(config)) await tunnel.start()
+    } catch (error) {
+      this.ctx.logger?.warn?.(error instanceof Error ? error : new Error(String(error)))
+    }
   }
 
   @Remote('secretStatus')
@@ -190,19 +216,19 @@ export class RemoteAccessService extends TypertRemoteService {
     return { revoked: true }
   }
 
-  private async createTunnel(): Promise<TunnelProvider | undefined> {
+  private async createTunnel(config: RemoteAccessConfig = this.config, token?: string, stcpSecret?: string): Promise<TunnelProvider | undefined> {
     // The switch decides whether the tunnel runs. The provider settings stay saved, so
     // turning the tunnel back on needs no retyping.
-    if (!this.config.tunnelEnabled) return undefined
-    if (this.config.frp) {
-      const token = await this.resolveCredential(this.config.frp.tokenSecretRef)
-      const stcpSecret = await this.resolveCredential(this.config.frp.stcpSecretRef)
-      if (this.config.frp.authMethod === 'token' && !token) throw new Error('FRP token credential could not be resolved.')
-      if (this.config.frp.transport === 'stcp' && !stcpSecret) throw new Error('STCP secret credential could not be resolved.')
-      return new FrpTunnelProvider({ gatewayTarget: { host: '127.0.0.1', port: this.config.listenPort }, frp: this.config.frp, token, stcpSecret })
+    if (!config.tunnelEnabled) return undefined
+    if (config.frp) {
+      const secret = token ?? await this.resolveCredential(config.frp.tokenSecretRef)
+      const stcp = stcpSecret ?? await this.resolveCredential(config.frp.stcpSecretRef)
+      if (config.frp.authMethod === 'token' && !secret) throw new Error('FRP token credential could not be resolved.')
+      if (config.frp.transport === 'stcp' && !stcp) throw new Error('STCP secret credential could not be resolved.')
+      return new FrpTunnelProvider({ gatewayTarget: { host: '127.0.0.1', port: config.listenPort }, frp: config.frp, token: secret, stcpSecret: stcp })
     }
-    if (this.config.customCommandEnabled && this.config.customCommand) {
-      return new CustomCommandTunnelProvider(this.config.customCommand.command, this.config.customCommand.args, true)
+    if (config.customCommandEnabled && config.customCommand) {
+      return new CustomCommandTunnelProvider(config.customCommand.command, config.customCommand.args, true)
     }
     return undefined
   }
