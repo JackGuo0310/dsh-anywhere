@@ -111,6 +111,57 @@ function SettingsSection({ t, call, React }) {
     const [currentPassword, setCurrentPassword] = React.useState('');
     const [newPassword, setNewPassword] = React.useState('');
     const [confirmPassword, setConfirmPassword] = React.useState('');
+    // undefined = still asking the gateway who this browser is; 'local' = opened on the
+    // loopback DSH port directly, where the whole process belongs to one operator.
+    const [identity, setIdentity] = React.useState(undefined);
+    React.useEffect(() => {
+        void (async () => {
+            try {
+                const response = await fetch('/_dsh_remote/session', { credentials: 'same-origin' });
+                if (!response.ok) {
+                    setIdentity('local');
+                    return;
+                }
+                const body = objectOf(await response.json());
+                const user = objectOf(body.user);
+                setIdentity({ username: text(user.username, 'admin'), role: user.role === 'user' ? 'user' : 'admin', csrfToken: text(body.csrfToken) });
+            }
+            catch {
+                setIdentity('local');
+            }
+        })();
+    }, []);
+    const isAdmin = identity === 'local' || (!!identity && identity.role === 'admin');
+    const logout = React.useCallback(async () => {
+        setFeedbackArea('account');
+        setBusy('logout');
+        setFeedback(undefined);
+        try {
+            let csrfToken = identity && identity !== 'local' ? identity.csrfToken : '';
+            // A local operator has no gateway cookie, so sign-out only exists behind the gateway.
+            if (!csrfToken) {
+                const session = await fetch('/_dsh_remote/session', { credentials: 'same-origin' });
+                if (session.ok)
+                    csrfToken = text(objectOf(await session.json()).csrfToken);
+            }
+            if (!csrfToken) {
+                setFeedback({ tone: 'error', message: t('logoutUnavailable') });
+                return;
+            }
+            const response = await fetch('/_dsh_remote/logout', { method: 'POST', credentials: 'same-origin', headers: { 'x-csrf-token': csrfToken } });
+            if (response.ok) {
+                window.location.replace('/_dsh_remote/login');
+                return;
+            }
+            setFeedback({ tone: 'error', message: t('logoutUnavailable') });
+        }
+        catch {
+            setFeedback({ tone: 'error', message: t('logoutUnavailable') });
+        }
+        finally {
+            setBusy('');
+        }
+    }, [identity, t]);
     const set = (key, value) => setForm((previous) => ({ ...previous, [key]: value }));
     const populate = (value) => {
         const c = objectOf(value.configured), target = objectOf(c.target), frp = objectOf(c.frp), command = objectOf(c.customCommand), listeners = objectOf(c.listeners);
@@ -139,7 +190,8 @@ function SettingsSection({ t, call, React }) {
     finally {
         setBusy('');
     } }, [call, t]);
-    React.useEffect(() => { void invoke('status'); }, [invoke]);
+    React.useEffect(() => { if (isAdmin)
+        void invoke('status'); }, [invoke, isAdmin]);
     const save = React.useCallback(async () => { setFeedbackArea('save'); const validationError = validateForm(form, !!status.administratorConfigured, t); if (validationError) {
         setFeedback({ tone: 'error', message: validationError });
         return;
@@ -238,6 +290,16 @@ function SettingsSection({ t, call, React }) {
             return t('tunnelFailed');
         return state || String(tunnel.id ?? '');
     };
+    const identityName = identity === 'local' ? t('localOperator') : identity ? `${identity.username} · ${identity.role === 'admin' ? t('roleAdmin') : t('roleUser')}` : '';
+    const accountGroup = h('section', { className: 'dra-group', key: 'account' }, h('h3', { className: 'dra-groupTitle' }, t('accountTitle')), row('signedInAs', null, h('span', { className: 'dra-value' }, identityName)), h('div', { className: 'dra-actions', key: 'account-actions' }, identity === 'local' ? null : button('logout', () => void logout(), { outline: true }), areaFeedback('account')));
+    // Identity is still loading: render nothing actionable so a subuser never sees
+    // the administrator controls for a frame.
+    if (identity === undefined)
+        return h('main', { className: 'dra-page' }, h('p', { className: 'dra-intro' }, t('working')));
+    // A subuser has nothing to configure here: every setting below belongs to the
+    // administrator, so the page shows only the account row and sign-out.
+    if (!isAdmin)
+        return h('main', { className: 'dra-page' }, h('div', { className: 'dra-headingRow' }, h('h2', { className: 'dra-heading' }, t('title')), h('span', { className: 'dra-tag', title: `@dsh-community/dsh-remote-access v${pluginVersion}` }, `v${pluginVersion}`)), h('p', { className: 'dra-intro' }, t('subuserNote')), accountGroup);
     return h('main', { className: 'dra-page' }, h('div', { className: 'dra-headingRow' }, h('h2', { className: 'dra-heading' }, t('title')), h('span', { className: 'dra-tag', title: `@dsh-community/dsh-remote-access v${pluginVersion}` }, `v${pluginVersion}`)), h('p', { className: 'dra-intro' }, t('summary')), h('p', { className: 'dra-note' }, t('safetyBody')), 
     // Status
     h('section', { className: 'dra-group', key: 'status' }, h('h3', { className: 'dra-groupTitle' }, t('overviewTitle')), row('gatewayRunning', null, status.running ? tag(t('yes'), 'success') : tag(t('no'))), row('administratorReady', null, status.administratorConfigured ? tag(t('yes'), 'success') : tag(t('no'), 'warn')), row('listenAddress', null, h('span', { className: 'dra-value' }, status.bound?.length ? status.bound.join(' · ') : t('notRunning'))), row('tunnelState', null, h('span', { className: 'dra-value' }, tunnelLabel())), h('div', { className: 'dra-actions', key: 'status-actions' }, button('refreshStatus', () => void invoke('status'), { outline: true }), areaFeedback('overview'))), 
@@ -246,7 +308,7 @@ function SettingsSection({ t, call, React }) {
     // Administrator password
     h('section', { className: 'dra-group', key: 'password' }, h('h3', { className: 'dra-groupTitle' }, t(status.administratorConfigured ? 'changePasswordTitle' : 'initializePasswordTitle')), h('p', { className: 'dra-groupDesc' }, t(status.administratorConfigured ? 'changePasswordBody' : 'initializePasswordBody')), status.administratorConfigured ? h('div', { className: 'dra-field', key: 'current' }, h('label', { className: 'dra-label', htmlFor: 'dra-current-password' }, t('currentPassword')), passwordInput(currentPassword, setCurrentPassword, 'dra-current-password')) : null, h('div', { className: 'dra-field', key: 'new' }, h('label', { className: 'dra-label', htmlFor: 'dra-new-password' }, t('newPassword')), passwordInput(newPassword, setNewPassword, 'dra-new-password')), h('div', { className: 'dra-field', key: 'confirm' }, h('label', { className: 'dra-label', htmlFor: 'dra-confirm-password' }, t('confirmPassword')), passwordInput(confirmPassword, setConfirmPassword, 'dra-confirm-password')), h('div', { className: 'dra-actions', key: 'password-actions' }, button(status.administratorConfigured ? 'changePassword' : 'initializePassword', () => void changePassword(), { primary: true }), areaFeedback('password'))), 
     // Connections and sessions
-    h('section', { className: 'dra-group', key: 'tunnel' }, h('h3', { className: 'dra-groupTitle' }, t('tunnelTitle')), h('p', { className: 'dra-groupDesc' }, t('tunnelBody')), h('div', { className: 'dra-actions', key: 'tunnel-actions' }, button('startTunnel', () => void invoke('startTunnel'), { primary: true }), button('restartTunnel', () => void invoke('restartTunnel'), { outline: true }), button('revokeSessions', () => void invoke('revokeAllSessions'), { disabled: !!busy || !status.running }))), h(UsersSection, { t, call, React }));
+    h('section', { className: 'dra-group', key: 'tunnel' }, h('h3', { className: 'dra-groupTitle' }, t('tunnelTitle')), h('p', { className: 'dra-groupDesc' }, t('tunnelBody')), h('div', { className: 'dra-actions', key: 'tunnel-actions' }, button('startTunnel', () => void invoke('startTunnel'), { primary: true }), button('restartTunnel', () => void invoke('restartTunnel'), { outline: true }), button('revokeSessions', () => void invoke('revokeAllSessions'), { disabled: !!busy || !status.running }))), h(UsersSection, { t, call, React }), accountGroup);
 }
 function UsersSection({ t, call, React }) {
     const h = React.createElement;

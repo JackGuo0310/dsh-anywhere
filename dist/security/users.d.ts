@@ -38,23 +38,30 @@ export declare function assertUserListValid(users: readonly {
     enabled: boolean;
 }[]): void;
 export declare function adminUserOf(users: readonly UserRecord[]): UserRecord | undefined;
-/** In-memory DSH-session ownership: unknown session ids default to the first admin. */
-export declare class SessionOwnerStore {
+/**
+ * In-memory ownership map: a session or workspace id to the gateway user that
+ * created it. Unknown ids default to the first administrator, so sessions and
+ * workspaces that existed before this release stay visible to administrators
+ * only instead of leaking to every user.
+ */
+export declare class OwnershipStore {
     private readonly defaultOwner;
     private readonly owners;
     constructor(defaultOwner?: () => string | undefined);
-    get(sessionId: string): string | undefined;
+    get(id: string): string | undefined;
     /** Explicit owner only; undefined means "not yet assigned" (admin by default). */
-    explicit(sessionId: string): string | undefined;
-    set(sessionId: string, ownerUserId: string): void;
-    transfer(sessionId: string, toUserId: string): void;
+    explicit(id: string): string | undefined;
+    set(id: string, ownerUserId: string): void;
+    transfer(id: string, toUserId: string): void;
     reassign(fromUserId: string, toUserId: string): void;
-    delete(sessionId: string): void;
+    delete(id: string): void;
     list(): Array<{
-        sessionId: string;
+        id: string;
         ownerUserId: string;
     }>;
     clear(): void;
     count(): number;
 }
+/** Backwards-compatible alias for the session-specific name. */
+export { OwnershipStore as SessionOwnerStore };
 //# sourceMappingURL=users.d.ts.map

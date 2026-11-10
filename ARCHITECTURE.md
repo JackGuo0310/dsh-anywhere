@@ -35,6 +35,12 @@ DSH Web 的 `dsh-host-webserver` 是进程内 HTTP/升级路由注册器；它�
 
 `v0.3.0` 的鉴权顺序统一为：**登录 → 网关会话绑定 userId → 一次归属判定 → 上游**。登录一次失败即 429/401；网关会话（cookie）自创建时绑定 `userId` 且按 authority 隔离；代理层在转发前按 JSON body/path 提取 `sessionId`（含 ClientConnection 信封的 `payload.args` 与结构化 `address`），执行一次 `isSessionVisible(user, sessionId)`（管理员直接通过、普通用户仅 own-none 则 403、未知会话默认归管理员），列表与工作区响应对普通用户做递归过滤（只含他人会话的容器隐藏），创建响应（单 `sessionId`）自动登记为创建者所有；WebSocket 在 upgrade 时按 URL 查询做同样判定并把归属固化到这个流，帧消息按已固化授权续检。登出、改密、禁用/删除用户撤销该用户跨入口的全部网关会话（含 WS/SSE 长连），删除把会话归属转给管理员。用户元数据（id/username/role/enabled/createdAt）随配置持久化（`CONFIG_VERSION 2`），口令的 scrypt 哈希经各自 credential（`adminPasswordSecretRef` 与 `DSH_REMOTE_USER_<ID>_HASH`）保存，`session_owners` 为网关内存数据（随网关进程与跨重挂载存活，随进程重启清空后未知会话再回落为管理员）；Host RPC 永不回传密码、哈希、token 或 credential 引用明文。
 
+`v0.3.1` 补齐三处日常缺口，鉴权顺序不变：
+
+- **身份与登出**：`/_dsh_remote/session` 除 CSRF token 外返回 `{ id, username, role }`，设置页据此决定渲染哪些区块；子用户只看到「账户 + 退出登录」，管理员看到全部。退出登录复用网关自己的 CSRF 登出接口，直接打开 loopback DSH 端口（非网关入口）时该接口不可用，界面也不显示按钮。
+- **管理面在网线上也拒绝**：设置页隐藏只是体验，代理层对子用户凡请求体里出现 `dshRemoteAccess/<method>` 的 Remote 调用一律 403，避免绕过界面直接调管理 RPC。
+- **工作区归属与流式过滤**：工作区与会话一样记录创建者（`workspace_owners`，未知回落管理员）；可见规则是「自己创建或仍含有自己会话」。DSH 的侧栏状态来自 Remote mux 的 `workspace/follow` 与 `session/control` 流，网关在 WebSocket 双向桥里记录 `open` 帧的 `streamId → endpoint`，对 Host→浏览器帧逐帧重写：`workspace/follow` 一律以 `replace` 帧下发完整过滤后的 baseline（协议允许，且能隐藏刚失去最后一个可见会话的项目），`session/control` 过滤 baseline 的 projections 键与不可见会话的 projection 帧。`workspace/create` 的响应若 `created: true` 才登记归属，按路径复用（`created: false`）保持原主，所以共享目录不会产生第二个项目；`workspace/delete` 成功则删除归属。
+
 ## 安全不变量
 
 3. 四种访问方式独立启停并共用同一端口号。本机/局域网/Tailscale 各绑定自己的地址；公网隧道是出站连接，且必须保留本机监听作为转发目标。

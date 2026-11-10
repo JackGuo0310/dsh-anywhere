@@ -101,6 +101,13 @@
       "tunnelStarting": "Starting",
       "tunnelStopped": "Stopped",
       "tunnelFailed": "Failed",
+      "accountTitle": "Account",
+      "signedInAs": "Signed in as",
+      "localOperator": "Local operator",
+      "logout": "Sign out",
+      "logoutUnavailable": "Cannot sign out: this page was not opened through the gateway, or the session already expired.",
+      "adminOnly": "Only an administrator can change access and user settings.",
+      "subuserNote": "You only see the sessions and projects you created. Access and user settings are maintained by an administrator.",
       "modeDisabled": "Disabled",
       "boundTo": "Bound to",
       "noLanAddress": "No local network address was found. Check that the adapter is connected.",
@@ -238,6 +245,13 @@
       "tunnelStarting": "\u542F\u52A8\u4E2D",
       "tunnelStopped": "\u5DF2\u505C\u6B62",
       "tunnelFailed": "\u542F\u52A8\u5931\u8D25",
+      "accountTitle": "\u8D26\u6237",
+      "signedInAs": "\u5F53\u524D\u767B\u5F55",
+      "localOperator": "\u672C\u673A\u64CD\u4F5C\u5458",
+      "logout": "\u9000\u51FA\u767B\u5F55",
+      "logoutUnavailable": "\u65E0\u6CD5\u9000\u51FA\u767B\u5F55\uFF1A\u5F53\u524D\u9875\u9762\u4E0D\u662F\u901A\u8FC7\u8BBF\u95EE\u7F51\u5173\u6253\u5F00\u7684\uFF0C\u6216\u4F1A\u8BDD\u5DF2\u5931\u6548\u3002",
+      "adminOnly": "\u53EA\u6709\u7BA1\u7406\u5458\u53EF\u4EE5\u4FEE\u6539\u8BBF\u95EE\u4E0E\u7528\u6237\u8BBE\u7F6E\u3002",
+      "subuserNote": "\u4F60\u53EA\u80FD\u770B\u5230\u81EA\u5DF1\u521B\u5EFA\u7684\u4F1A\u8BDD\u4E0E\u9879\u76EE\u3002\u8BBF\u95EE\u4E0E\u7528\u6237\u8BBE\u7F6E\u7531\u7BA1\u7406\u5458\u7EF4\u62A4\u3002",
       "modeDisabled": "\u672A\u542F\u7528",
       "boundTo": "\u5DF2\u7ED1\u5B9A",
       "noLanAddress": "\u672A\u627E\u5230\u5C40\u57DF\u7F51\u5730\u5740\uFF0C\u8BF7\u786E\u8BA4\u7F51\u5361\u5DF2\u8FDE\u63A5\u3002",
@@ -280,7 +294,7 @@
   };
 
   // src/version.generated.ts
-  var pluginVersion = "0.3.0";
+  var pluginVersion = "0.3.1";
 
   // src/client-module.ts
   var sectionId = "dsh-remote-access";
@@ -404,6 +418,50 @@ select.dra-input{appearance:auto}
     const [currentPassword, setCurrentPassword] = React.useState("");
     const [newPassword, setNewPassword] = React.useState("");
     const [confirmPassword, setConfirmPassword] = React.useState("");
+    const [identity, setIdentity] = React.useState(void 0);
+    React.useEffect(() => {
+      void (async () => {
+        try {
+          const response = await fetch("/_dsh_remote/session", { credentials: "same-origin" });
+          if (!response.ok) {
+            setIdentity("local");
+            return;
+          }
+          const body = objectOf(await response.json());
+          const user = objectOf(body.user);
+          setIdentity({ username: text(user.username, "admin"), role: user.role === "user" ? "user" : "admin", csrfToken: text(body.csrfToken) });
+        } catch {
+          setIdentity("local");
+        }
+      })();
+    }, []);
+    const isAdmin = identity === "local" || !!identity && identity.role === "admin";
+    const logout = React.useCallback(async () => {
+      setFeedbackArea("account");
+      setBusy("logout");
+      setFeedback(void 0);
+      try {
+        let csrfToken = identity && identity !== "local" ? identity.csrfToken : "";
+        if (!csrfToken) {
+          const session = await fetch("/_dsh_remote/session", { credentials: "same-origin" });
+          if (session.ok) csrfToken = text(objectOf(await session.json()).csrfToken);
+        }
+        if (!csrfToken) {
+          setFeedback({ tone: "error", message: t("logoutUnavailable") });
+          return;
+        }
+        const response = await fetch("/_dsh_remote/logout", { method: "POST", credentials: "same-origin", headers: { "x-csrf-token": csrfToken } });
+        if (response.ok) {
+          window.location.replace("/_dsh_remote/login");
+          return;
+        }
+        setFeedback({ tone: "error", message: t("logoutUnavailable") });
+      } catch {
+        setFeedback({ tone: "error", message: t("logoutUnavailable") });
+      } finally {
+        setBusy("");
+      }
+    }, [identity, t]);
     const set = (key, value) => setForm((previous) => ({ ...previous, [key]: value }));
     const populate = (value) => {
       const c = objectOf(value.configured), target = objectOf(c.target), frp = objectOf(c.frp), command = objectOf(c.customCommand), listeners = objectOf(c.listeners);
@@ -433,8 +491,8 @@ select.dra-input{appearance:auto}
       }
     }, [call, t]);
     React.useEffect(() => {
-      void invoke("status");
-    }, [invoke]);
+      if (isAdmin) void invoke("status");
+    }, [invoke, isAdmin]);
     const save = React.useCallback(async () => {
       setFeedbackArea("save");
       const validationError = validateForm(form, !!status.administratorConfigured, t);
@@ -576,6 +634,32 @@ select.dra-input{appearance:auto}
       if (state === "failed") return t("tunnelFailed");
       return state || String(tunnel.id ?? "");
     };
+    const identityName = identity === "local" ? t("localOperator") : identity ? `${identity.username} \xB7 ${identity.role === "admin" ? t("roleAdmin") : t("roleUser")}` : "";
+    const accountGroup = h(
+      "section",
+      { className: "dra-group", key: "account" },
+      h("h3", { className: "dra-groupTitle" }, t("accountTitle")),
+      row("signedInAs", null, h("span", { className: "dra-value" }, identityName)),
+      h(
+        "div",
+        { className: "dra-actions", key: "account-actions" },
+        identity === "local" ? null : button("logout", () => void logout(), { outline: true }),
+        areaFeedback("account")
+      )
+    );
+    if (identity === void 0) return h("main", { className: "dra-page" }, h("p", { className: "dra-intro" }, t("working")));
+    if (!isAdmin) return h(
+      "main",
+      { className: "dra-page" },
+      h(
+        "div",
+        { className: "dra-headingRow" },
+        h("h2", { className: "dra-heading" }, t("title")),
+        h("span", { className: "dra-tag", title: `@dsh-community/dsh-remote-access v${pluginVersion}` }, `v${pluginVersion}`)
+      ),
+      h("p", { className: "dra-intro" }, t("subuserNote")),
+      accountGroup
+    );
     return h(
       "main",
       { className: "dra-page" },
@@ -687,7 +771,8 @@ select.dra-input{appearance:auto}
           button("revokeSessions", () => void invoke("revokeAllSessions"), { disabled: !!busy || !status.running })
         )
       ),
-      h(UsersSection, { t, call, React })
+      h(UsersSection, { t, call, React }),
+      accountGroup
     );
   }
   function UsersSection({ t, call, React }) {

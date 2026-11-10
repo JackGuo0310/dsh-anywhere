@@ -52,36 +52,43 @@ export function assertUserListValid(users) {
 export function adminUserOf(users) {
     return users.find((user) => user.role === 'admin');
 }
-/** In-memory DSH-session ownership: unknown session ids default to the first admin. */
-export class SessionOwnerStore {
+/**
+ * In-memory ownership map: a session or workspace id to the gateway user that
+ * created it. Unknown ids default to the first administrator, so sessions and
+ * workspaces that existed before this release stay visible to administrators
+ * only instead of leaking to every user.
+ */
+export class OwnershipStore {
     defaultOwner;
     owners = new Map();
     constructor(defaultOwner = () => ADMIN_USER_ID) {
         this.defaultOwner = defaultOwner;
     }
-    get(sessionId) {
-        return this.owners.get(sessionId) ?? this.defaultOwner();
+    get(id) {
+        return this.owners.get(id) ?? this.defaultOwner();
     }
     /** Explicit owner only; undefined means "not yet assigned" (admin by default). */
-    explicit(sessionId) { return this.owners.get(sessionId); }
-    set(sessionId, ownerUserId) {
-        if (!sessionId)
-            throw new Error('A session id is required.');
+    explicit(id) { return this.owners.get(id); }
+    set(id, ownerUserId) {
+        if (!id)
+            throw new Error('A resource id is required.');
         if (!ownerUserId)
             throw new Error('An owner user id is required.');
-        this.owners.set(sessionId, ownerUserId);
+        this.owners.set(id, ownerUserId);
     }
-    transfer(sessionId, toUserId) { this.set(sessionId, toUserId); }
+    transfer(id, toUserId) { this.set(id, toUserId); }
     reassign(fromUserId, toUserId) {
-        for (const [sessionId, owner] of this.owners)
+        for (const [id, owner] of this.owners)
             if (owner === fromUserId)
-                this.owners.set(sessionId, toUserId);
+                this.owners.set(id, toUserId);
     }
-    delete(sessionId) { this.owners.delete(sessionId); }
+    delete(id) { this.owners.delete(id); }
     list() {
-        return [...this.owners.entries()].map(([sessionId, ownerUserId]) => ({ sessionId, ownerUserId }));
+        return [...this.owners.entries()].map(([id, ownerUserId]) => ({ id, ownerUserId }));
     }
     clear() { this.owners.clear(); }
     count() { return this.owners.size; }
 }
+/** Backwards-compatible alias for the session-specific name. */
+export { OwnershipStore as SessionOwnerStore };
 //# sourceMappingURL=users.js.map

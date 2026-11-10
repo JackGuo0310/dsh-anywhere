@@ -143,7 +143,7 @@ export function proxyHttp(req, res, target, maxRequestBodyBytes, upstreamCookie,
     req.on('aborted', () => upstream.destroy());
     req.pipe(upstream);
 }
-export function bridgeWebSocket(socket, head, req, target, upstreamCookie, onClientMessage) {
+export function bridgeWebSocket(socket, head, req, target, upstreamCookie, options = {}) {
     const upstreamUrl = `${target.protocol === 'https' ? 'wss' : 'ws'}://${target.host}:${target.port}${req.url ?? '/'}`;
     const protocols = typeof req.headers['sec-websocket-protocol'] === 'string' ? req.headers['sec-websocket-protocol'].split(',').map((item) => item.trim()) : undefined;
     const server = new WebSocketServer({ noServer: true, clientTracking: false, perMessageDeflate: false, maxPayload: 1024 * 1024 });
@@ -162,9 +162,9 @@ export function bridgeWebSocket(socket, head, req, target, upstreamCookie, onCli
         }, 15_000);
         connectTimeout.unref();
         client.on('message', (data, isBinary) => {
-            if (onClientMessage) {
+            if (options.onClientMessage) {
                 try {
-                    if (!onClientMessage(data)) {
+                    if (!options.onClientMessage(data)) {
                         client.close(1008, 'Not authorized for this session.');
                         closeUpstream();
                         return;
@@ -218,7 +218,20 @@ export function bridgeWebSocket(socket, head, req, target, upstreamCookie, onCli
                 closeUpstream();
                 return;
             }
-            client.send(data, { binary: isBinary });
+            let outbound = data;
+            if (options.onUpstreamMessage) {
+                try {
+                    const rewritten = options.onUpstreamMessage(data);
+                    if (rewritten === null)
+                        return;
+                    if (rewritten !== undefined)
+                        outbound = rewritten;
+                }
+                catch {
+                    return;
+                }
+            }
+            client.send(outbound, { binary: typeof outbound === 'string' ? false : isBinary });
         });
         upstream.on('close', () => { clearTimeout(connectTimeout); client.close(); });
         upstream.on('error', () => { clearTimeout(connectTimeout); client.close(1011, 'Upstream unavailable'); });

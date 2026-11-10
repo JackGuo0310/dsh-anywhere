@@ -81,21 +81,21 @@ const REMOVED = Symbol('removed');
 /**
  * Recursively filter a parsed upstream JSON response for one user.
  * Objects that carry a non-visible sessionId are dropped; id arrays keep only
- * visible entries, and a container whose id array becomes empty is hidden
- * (workspaces that contain only other users' sessions). Pass-through for
- * anything without session identity.
+ * visible entries. A workspace view is dropped when the user may not see it
+ * (no owned session and not its creator) instead of arriving as an empty
+ * project in the sidebar. Pass-through for anything without session identity.
  */
-export function filterJsonForUser(value, isVisible, depth = 0) {
-    const filtered = filterValue(value, isVisible, depth);
+export function filterJsonForUser(value, isVisible, options = {}, depth = 0) {
+    const filtered = filterValue(value, isVisible, options, depth);
     return filtered === REMOVED ? undefined : filtered;
 }
-function filterValue(value, isVisible, depth) {
+function filterValue(value, isVisible, options, depth) {
     if (depth > 10 || value === null || typeof value !== 'object')
         return value;
     if (Array.isArray(value)) {
         const out = [];
         for (const item of value) {
-            const kept = filterValue(item, isVisible, depth + 1);
+            const kept = filterValue(item, isVisible, options, depth + 1);
             if (kept !== REMOVED)
                 out.push(kept);
         }
@@ -106,6 +106,24 @@ function filterValue(value, isVisible, depth) {
         return REMOVED;
     if (typeof row.agentId === 'string' && row.agentId && !isVisible(row.agentId))
         return REMOVED;
+    const isWorkspaceView = typeof row.workspaceId === 'string' && Array.isArray(row.sessionIds);
+    if (isWorkspaceView && options.isWorkspaceVisible) {
+        const sessionIds = row.sessionIds.filter((id) => typeof id === 'string');
+        if (!options.isWorkspaceVisible({ workspaceId: row.workspaceId, sessionIds }))
+            return REMOVED;
+        const filtered = { ...row, sessionIds: sessionIds.filter(isVisible) };
+        const out = {};
+        for (const [key, child] of Object.entries(filtered)) {
+            if (key === 'sessionIds') {
+                out[key] = child;
+                continue;
+            }
+            const kept = filterValue(child, isVisible, options, depth + 1);
+            if (kept !== REMOVED)
+                out[key] = kept;
+        }
+        return out;
+    }
     const out = {};
     let containerIdArrayEmptied = false;
     for (const [key, child] of Object.entries(row)) {
@@ -113,9 +131,8 @@ function filterValue(value, isVisible, depth) {
             const ids = child.filter((item) => typeof item === 'string');
             const kept = ids.filter((id) => isVisible(id));
             if (ids.length > 0 && kept.length === 0 && depth < 10) {
-                // A workspace whose sessions are all someone else's is itself hidden,
-                // but only when the object actually looks like a workspace (has a
-                // workspaceId or path or title); otherwise just empty the array.
+                // A container whose sessions are all someone else's is itself hidden,
+                // but only when it actually looks like a workspace row.
                 if (typeof row.workspaceId === 'string' || typeof row.path === 'string' || typeof row.title === 'string' || typeof row.name === 'string') {
                     containerIdArrayEmptied = true;
                     break;
@@ -124,7 +141,7 @@ function filterValue(value, isVisible, depth) {
             out[key] = kept;
             continue;
         }
-        const kept = filterValue(child, isVisible, depth + 1);
+        const kept = filterValue(child, isVisible, options, depth + 1);
         if (kept !== REMOVED)
             out[key] = kept;
     }
@@ -140,5 +157,153 @@ export function tryParseJsonBody(buffer) {
     catch {
         return undefined;
     }
+}
+/**
+ * Workspace identity lives on `workspaceId`; session ids inside it are filtered
+ * the same way everywhere. A workspace that survives but keeps no sessions is
+ * a container the user can still open, so it is kept only when the workspace
+ * itself is visible (created by the user or holding a visible session).
+ */
+export function filterWorkspaceView(view, isSessionVisible) {
+    const sessionIds = Array.isArray(view.sessionIds) ? view.sessionIds.filter((id) => typeof id === 'string' && isSessionVisible(id)) : [];
+    return { ...view, sessionIds };
+}
+/**
+ * Rewrites Host-to-browser Remote mux frames so a subuser never receives a
+ * session or workspace it does not own. The workspace feed is re-emitted as a
+ * `replace` frame with the complete filtered state, which the protocol allows
+ * and which also hides a workspace whose last visible session just moved away
+ * (a bare `remove` would resurrect it on the client).
+ */
+export class MuxFilter {
+    options;
+    streams = new Map();
+    constructor(options) {
+        this.options = options;
+    }
+    /** Record the endpoint a client `open` message targets. */
+    noteClientMessage(parsed) {
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+            return;
+        const message = parsed;
+        if (message.type !== 'open' || typeof message.streamId !== 'string' || typeof message.endpoint !== 'string')
+            return;
+        this.streams.set(message.streamId, { endpoint: message.endpoint, workspaces: new Map(), order: [], archived: [], pinned: [] });
+    }
+    /** Forget a finished stream so long-lived connections do not accumulate state. */
+    noteStreamEnd(parsed) {
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+            return;
+        const message = parsed;
+        if ((message.type === 'end' || message.type === 'cancel') && typeof message.streamId === 'string')
+            this.streams.delete(message.streamId);
+    }
+    /** Filter one Host frame; returns null when the whole frame must be dropped. */
+    filterServerMessage(parsed) {
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+            return parsed;
+        const frame = parsed;
+        if (frame.type !== 'item' || typeof frame.streamId !== 'string')
+            return parsed;
+        const stream = this.streams.get(frame.streamId);
+        if (!stream)
+            return parsed;
+        if (stream.endpoint === 'workspace/follow') {
+            this.applyWorkspaceFrame(stream, frame.value);
+            return { type: 'item', streamId: frame.streamId, value: { type: 'replace', value: this.workspaceBaseline(stream) } };
+        }
+        if (stream.endpoint === 'session/control') {
+            const value = frame.value;
+            if (!value || typeof value !== 'object' || Array.isArray(value))
+                return parsed;
+            const control = value;
+            if (control.type === 'baseline') {
+                const baseline = control.value;
+                if (!baseline || typeof baseline !== 'object' || Array.isArray(baseline))
+                    return parsed;
+                const projections = baseline.projections;
+                if (!projections || typeof projections !== 'object' || Array.isArray(projections))
+                    return parsed;
+                const filtered = {};
+                for (const [sessionId, entry] of Object.entries(projections)) {
+                    if (this.options.isSessionVisible(sessionId))
+                        filtered[sessionId] = entry;
+                }
+                return { type: 'item', streamId: frame.streamId, value: { type: 'baseline', value: { ...baseline, projections: filtered } } };
+            }
+            if (control.type === 'projection') {
+                if (typeof control.sessionId === 'string' && !this.options.isSessionVisible(control.sessionId))
+                    return null;
+            }
+            return parsed;
+        }
+        return parsed;
+    }
+    applyWorkspaceFrame(stream, value) {
+        if (!value || typeof value !== 'object' || Array.isArray(value))
+            return;
+        const frame = value;
+        if (frame.type === 'baseline' || frame.type === 'replace') {
+            const baseline = frame.value;
+            if (!baseline || typeof baseline !== 'object' || Array.isArray(baseline))
+                return;
+            const record = baseline;
+            stream.workspaces.clear();
+            stream.order = [];
+            if (Array.isArray(record.items)) {
+                for (const item of record.items)
+                    this.upsertWorkspace(stream, item);
+            }
+            stream.archived = Array.isArray(record.archivedSessionIds) ? record.archivedSessionIds.filter((id) => typeof id === 'string') : [];
+            stream.pinned = Array.isArray(record.pinnedSessionIds) ? record.pinnedSessionIds.filter((id) => typeof id === 'string') : [];
+            return;
+        }
+        if (frame.type === 'upsert') {
+            this.upsertWorkspace(stream, frame.workspace);
+            return;
+        }
+        if (frame.type === 'remove' && typeof frame.workspaceId === 'string') {
+            stream.workspaces.delete(frame.workspaceId);
+            stream.order = stream.order.filter((id) => id !== frame.workspaceId);
+            return;
+        }
+        if (frame.type === 'order' && Array.isArray(frame.workspaceIds)) {
+            stream.order = frame.workspaceIds.filter((id) => typeof id === 'string');
+            return;
+        }
+        if (frame.type === 'archived' && Array.isArray(frame.archivedSessionIds)) {
+            stream.archived = frame.archivedSessionIds.filter((id) => typeof id === 'string');
+            return;
+        }
+        if (frame.type === 'pinned' && Array.isArray(frame.pinnedSessionIds)) {
+            stream.pinned = frame.pinnedSessionIds.filter((id) => typeof id === 'string');
+        }
+    }
+    upsertWorkspace(stream, value) {
+        if (!value || typeof value !== 'object' || Array.isArray(value))
+            return;
+        const view = value;
+        if (typeof view.workspaceId !== 'string' || !view.workspaceId)
+            return;
+        const sessionIds = Array.isArray(view.sessionIds) ? view.sessionIds.filter((id) => typeof id === 'string') : [];
+        stream.workspaces.set(view.workspaceId, { ...view, workspaceId: view.workspaceId, sessionIds });
+        if (!stream.order.includes(view.workspaceId))
+            stream.order.push(view.workspaceId);
+    }
+    workspaceBaseline(stream) {
+        const visible = [...stream.workspaces.values()].filter((workspace) => this.options.isWorkspaceVisible(workspace));
+        const visibleIds = new Set(visible.map((workspace) => workspace.workspaceId));
+        const ordered = [...stream.order.filter((id) => visibleIds.has(id)), ...visible.map((workspace) => workspace.workspaceId).filter((id) => !stream.order.includes(id))];
+        const byId = new Map(visible.map((workspace) => [workspace.workspaceId, workspace]));
+        return {
+            items: ordered.flatMap((id) => { const workspace = byId.get(id); return workspace ? [filterWorkspaceView(workspace, this.options.isSessionVisible)] : []; }),
+            archivedSessionIds: stream.archived.filter((id) => this.options.isSessionVisible(id)),
+            pinnedSessionIds: stream.pinned.filter((id) => this.options.isSessionVisible(id)),
+        };
+    }
+}
+/** Session ids a client mux message mentions (for the open-time ownership check). */
+export function muxMessageSessionIds(parsed) {
+    return extractSessionIdsFromJson(parsed);
 }
 //# sourceMappingURL=session-access.js.map

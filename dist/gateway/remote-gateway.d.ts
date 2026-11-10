@@ -47,7 +47,12 @@ export declare class RemoteGateway {
         sessionId: string;
         ownerUserId: string;
     }>;
+    listWorkspaceOwners(): Array<{
+        workspaceId: string;
+        ownerUserId: string;
+    }>;
     transferOwnership(sessionId: string, toUserId: string): void;
+    transferWorkspaceOwnership(workspaceId: string, toUserId: string): void;
     isSessionVisible(user: {
         id: string;
         role: 'admin' | 'user';

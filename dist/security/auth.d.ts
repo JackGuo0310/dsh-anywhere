@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { SessionStore } from './session-store.js';
-import { SessionOwnerStore, type UserMeta, type UserRecord } from './users.js';
+import { OwnershipStore, type UserMeta, type UserRecord } from './users.js';
 export interface AuthOptions {
     passwordHash?: string;
     users?: UserRecord[];
@@ -17,7 +17,9 @@ export declare class AuthService {
     private readonly options;
     private readonly users;
     private readonly byUsername;
-    readonly sessionOwners: SessionOwnerStore;
+    readonly sessionOwners: OwnershipStore;
+    /** Workspaces follow sessions: a creator owns one until its sessions say otherwise. */
+    readonly workspaceOwners: OwnershipStore;
     readonly sessions: SessionStore;
     private readonly ipLimiter;
     private readonly accountLimiter;
@@ -55,6 +57,20 @@ export declare class AuthService {
     transferOwnership(sessionId: string, toUserId: string): void;
     listSessionOwners(): Array<{
         sessionId: string;
+        ownerUserId: string;
+    }>;
+    /**
+     * Whether this user may see a workspace. Admins see everything; a subuser
+     * sees a workspace it created, or one that still holds at least one of its
+     * own sessions. A workspace whose sessions all belong to someone else is
+     * hidden instead of appearing empty.
+     */
+    isWorkspaceVisible(user: Pick<UserRecord, 'id' | 'role'>, workspaceId: string, sessionIds?: readonly string[]): boolean;
+    registerWorkspaceOwner(workspaceId: string, ownerUserId: string): void;
+    forgetWorkspace(workspaceId: string): void;
+    transferWorkspaceOwnership(workspaceId: string, toUserId: string): void;
+    listWorkspaceOwners(): Array<{
+        workspaceId: string;
         ownerUserId: string;
     }>;
     /** The entry a request arrived on, or undefined when its Host is not one of them. */
