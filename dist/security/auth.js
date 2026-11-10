@@ -2,6 +2,7 @@ import { hashPassword, verifyPassword } from './password.js';
 import { SlidingWindowRateLimiter } from './rate-limit.js';
 import { effectiveAuthority, parseCookies, remoteClientIp } from './request-policy.js';
 import { SessionStore } from './session-store.js';
+import { ADMIN_USER_ID, ADMIN_USERNAME, SessionOwnerStore, assertUserListValid, toUserMeta, uniqueUserId, } from './users.js';
 const COOKIE_NAME = 'dsh_remote_session';
 /**
  * Every enabled access mode is its own entry with its own sessions, so a session taken
@@ -13,15 +14,32 @@ export function normalizeAuthority(authority) {
 }
 export class AuthService {
     options;
-    passwordHash;
+    users = new Map();
+    byUsername = new Map();
+    sessionOwners = new SessionOwnerStore(() => this.adminUser()?.id ?? ADMIN_USER_ID);
     sessions = new SessionStore();
     ipLimiter = new SlidingWindowRateLimiter();
     accountLimiter = new SlidingWindowRateLimiter();
     constructor(options) {
         this.options = options;
-        this.passwordHash = options.passwordHash;
+        if (options.users && options.users.length > 0)
+            this.loadUsers(options.users);
+        else if (options.passwordHash) {
+            this.users.set(ADMIN_USER_ID, { id: ADMIN_USER_ID, username: ADMIN_USERNAME, passwordHash: options.passwordHash, role: 'admin', enabled: true, createdAt: new Date().toISOString() });
+            this.byUsername.set(ADMIN_USERNAME.toLowerCase(), ADMIN_USER_ID);
+        }
     }
-    get configured() { return !!this.passwordHash; }
+    loadUsers(users) {
+        assertUserListValid(users);
+        this.users.clear();
+        this.byUsername.clear();
+        for (const user of users) {
+            this.users.set(user.id, { ...user });
+            this.byUsername.set(user.username.toLowerCase(), user.id);
+        }
+    }
+    get configured() { return [...this.users.values()].some((user) => !!user.passwordHash); }
+    get userCount() { return this.users.size; }
     /** Session lifetime and trusted proxies can change without invalidating anyone. */
     updateOptions(options) {
         if (options.sessionTtlMinutes !== undefined)
@@ -29,22 +47,147 @@ export class AuthService {
         if (options.trustedProxies !== undefined)
             this.options.trustedProxies = options.trustedProxies;
     }
-    setPasswordHash(hash) { this.passwordHash = hash; }
-    async bootstrap(password) {
-        if (this.passwordHash)
-            throw new Error('Administrator account is already configured.');
-        this.passwordHash = await hashPassword(password);
+    /** Hash-free user list, safe to return over RPC. */
+    listUsers() { return [...this.users.values()].map(toUserMeta); }
+    userById(userId) { return this.users.get(userId); }
+    userByUsername(username) {
+        const id = this.byUsername.get(String(username).toLowerCase());
+        return id === undefined ? undefined : this.users.get(id);
     }
+    adminUser() { return [...this.users.values()].find((user) => user.role === 'admin'); }
+    /** Replace the user set (used when a remount reconciles persisted config). */
+    syncUsers(users) {
+        const nextById = new Map(users.map((user) => [user.id, user]));
+        const removedOrDisabled = [];
+        for (const existing of this.users.values()) {
+            const next = nextById.get(existing.id);
+            if (!next || !next.enabled)
+                removedOrDisabled.push(existing.id);
+        }
+        this.loadUsers(users);
+        const revoked = [];
+        for (const id of removedOrDisabled)
+            revoked.push(...this.sessions.revokeByUser(id));
+        return revoked;
+    }
+    setPasswordHash(hash) {
+        const admin = this.adminUser();
+        if (!admin) {
+            if (!hash)
+                return;
+            this.users.set(ADMIN_USER_ID, { id: ADMIN_USER_ID, username: ADMIN_USERNAME, passwordHash: hash, role: 'admin', enabled: true, createdAt: new Date().toISOString() });
+            this.byUsername.set(ADMIN_USERNAME.toLowerCase(), ADMIN_USER_ID);
+            return;
+        }
+        admin.passwordHash = hash;
+        if (!hash)
+            this.users.delete(admin.id);
+    }
+    async bootstrap(password) {
+        if (this.users.size > 0)
+            throw new Error('Administrator account is already configured.');
+        const hash = await hashPassword(password);
+        this.users.set(ADMIN_USER_ID, { id: ADMIN_USER_ID, username: ADMIN_USERNAME, passwordHash: hash, role: 'admin', enabled: true, createdAt: new Date().toISOString() });
+        this.byUsername.set(ADMIN_USERNAME.toLowerCase(), ADMIN_USER_ID);
+    }
+    /** Legacy single-admin change (revokes the admin's sessions). */
     async changePassword(currentPassword, nextPassword) {
-        if (!this.passwordHash || !(await verifyPassword(currentPassword, this.passwordHash)))
+        return this.changeUserPassword(ADMIN_USER_ID, currentPassword, nextPassword);
+    }
+    async changeUserPassword(userId, currentPassword, nextPassword) {
+        const user = this.users.get(userId);
+        if (!user || !user.passwordHash || !(await verifyPassword(currentPassword, user.passwordHash)))
             throw new Error('Current administrator password is invalid.');
         if (nextPassword.length < 10)
             throw new Error('New administrator password must be at least 10 characters.');
         const nextHash = await hashPassword(nextPassword);
-        this.passwordHash = nextHash;
-        this.revokeAll();
+        user.passwordHash = nextHash;
+        this.sessions.revokeByUser(userId);
         return nextHash;
     }
+    async createUser(input) {
+        const username = String(input.username ?? '').trim();
+        if (!/^[a-zA-Z0-9_.-]{1,64}$/.test(username))
+            throw new Error('Username must be 1-64 characters of letters, digits, underscore, dot or hyphen.');
+        if (this.byUsername.has(username.toLowerCase()))
+            throw new Error('Username already exists.');
+        const hash = await hashPassword(input.password ?? '');
+        let id = uniqueUserId(username);
+        for (let suffix = 2; this.users.has(id); suffix++)
+            id = `${uniqueUserId(username)}-${suffix}`;
+        const record = { id, username, passwordHash: hash, role: input.role === 'admin' ? 'admin' : 'user', enabled: true, createdAt: new Date().toISOString() };
+        this.users.set(id, record);
+        this.byUsername.set(username.toLowerCase(), id);
+        return toUserMeta(record);
+    }
+    async renameUser(userId, username) {
+        const user = this.users.get(userId);
+        if (!user)
+            throw new Error('User not found.');
+        const next = String(username ?? '').trim();
+        if (!/^[a-zA-Z0-9_.-]{1,64}$/.test(next))
+            throw new Error('Username must be 1-64 characters of letters, digits, underscore, dot or hyphen.');
+        const holder = this.byUsername.get(next.toLowerCase());
+        if (holder !== undefined && holder !== userId)
+            throw new Error('Username already exists.');
+        if (user.role === 'admin' && user.id === ADMIN_USER_ID && next.toLowerCase() !== ADMIN_USERNAME && ADMIN_USERNAME !== 'admin') { /* allowed below */ }
+        this.byUsername.delete(user.username.toLowerCase());
+        user.username = next;
+        this.byUsername.set(next.toLowerCase(), userId);
+        return toUserMeta(user);
+    }
+    async setUserPasswordByAdmin(userId, newPassword) {
+        const user = this.users.get(userId);
+        if (!user)
+            throw new Error('User not found.');
+        if (newPassword.length < 10)
+            throw new Error('New administrator password must be at least 10 characters.');
+        const nextHash = await hashPassword(newPassword);
+        user.passwordHash = nextHash;
+        this.sessions.revokeByUser(userId);
+        return nextHash;
+    }
+    setUserEnabled(userId, enabled) {
+        const user = this.users.get(userId);
+        if (!user)
+            throw new Error('User not found.');
+        if (user.role === 'admin' && !enabled && [...this.users.values()].filter((item) => item.role === 'admin' && item.enabled).length <= 1) {
+            throw new Error('At least one enabled administrator is required.');
+        }
+        user.enabled = enabled;
+        if (!enabled)
+            this.sessions.revokeByUser(userId);
+        return toUserMeta(user);
+    }
+    deleteUser(userId) {
+        const user = this.users.get(userId);
+        if (!user)
+            throw new Error('User not found.');
+        if (user.role === 'admin' && [...this.users.values()].filter((item) => item.role === 'admin').length <= 1) {
+            throw new Error('At least one administrator user is required.');
+        }
+        const admin = this.adminUser();
+        if (admin && admin.id !== userId)
+            this.sessionOwners.reassign(userId, admin.id);
+        this.sessions.revokeByUser(userId);
+        this.byUsername.delete(user.username.toLowerCase());
+        this.users.delete(userId);
+        return toUserMeta(user);
+    }
+    /** Whether this user may see the given DSH session. Admins see everything. */
+    isSessionVisible(user, sessionId) {
+        if (user.role === 'admin')
+            return true;
+        return this.sessionOwners.explicit(sessionId) === user.id;
+    }
+    ownerOf(sessionId) { return this.sessionOwners.get(sessionId); }
+    registerSessionOwner(sessionId, ownerUserId) {
+        if (!this.users.has(ownerUserId))
+            throw new Error('Owner user not found.');
+        this.sessionOwners.set(sessionId, ownerUserId);
+    }
+    transferOwnership(sessionId, toUserId) { this.registerSessionOwner(sessionId, toUserId); }
+    listSessionOwners() { return this.sessionOwners.list(); }
     /** The entry a request arrived on, or undefined when its Host is not one of them. */
     entryAuthority(req) {
         const authority = effectiveAuthority(req, this.options.trustedProxies);
@@ -55,23 +198,30 @@ export class AuthService {
         this.accountLimiter.clearExpired();
         const ip = remoteClientIp(req, this.options.trustedProxies);
         const ipState = this.ipLimiter.check(`ip:${ip}`);
-        const accountState = this.accountLimiter.check(`account:${username.toLowerCase()}`);
+        const accountState = this.accountLimiter.check(`account:${String(username).toLowerCase()}`);
         if (!ipState.allowed || !accountState.allowed)
             return { ok: false, retryAfterSeconds: Math.max(ipState.retryAfterSeconds, accountState.retryAfterSeconds) };
         const authority = this.entryAuthority(req);
-        if (username !== 'admin' || !authority || !this.passwordHash || !(await verifyPassword(password, this.passwordHash)))
+        const user = this.userByUsername(String(username));
+        if (!user || !user.enabled || !authority || !user.passwordHash || !(await verifyPassword(password, user.passwordHash)))
             return { ok: false };
         this.ipLimiter.reset(`ip:${ip}`);
-        this.accountLimiter.reset(`account:${username.toLowerCase()}`);
-        const session = this.sessions.create(this.options.sessionTtlMinutes, authority);
-        return { ok: true, session };
+        this.accountLimiter.reset(`account:${String(username).toLowerCase()}`);
+        const session = this.sessions.create(this.options.sessionTtlMinutes, authority, user.id);
+        return { ok: true, session: { id: session.id, csrfToken: session.csrfToken, userId: user.id, role: user.role } };
     }
     requireSession(req) {
         const authority = this.entryAuthority(req);
         if (!authority)
             return undefined;
         const session = this.sessions.get(parseCookies(req.headers.cookie)[COOKIE_NAME], authority);
-        return session ? { id: session.id, csrfToken: session.csrfToken } : undefined;
+        if (!session)
+            return undefined;
+        const userId = session.userId ?? ADMIN_USER_ID;
+        const user = this.users.get(userId);
+        if (!user || !user.enabled)
+            return undefined;
+        return { id: session.id, csrfToken: session.csrfToken, userId, role: user.role };
     }
     requireCsrf(req) {
         const method = req.method?.toUpperCase() ?? 'GET';
@@ -98,7 +248,8 @@ export class AuthService {
         this.clearSessionCookie(res, secure);
     }
     revokeAll() { this.sessions.revokeAll(); }
-    passwordRecord() { return this.passwordHash; }
+    revokeUserSessions(userId) { return this.sessions.revokeByUser(userId); }
+    passwordRecord() { return this.adminUser()?.passwordHash; }
 }
 export const sessionCookieName = COOKIE_NAME;
 //# sourceMappingURL=auth.js.map

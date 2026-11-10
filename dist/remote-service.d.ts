@@ -21,6 +21,7 @@ export declare class RemoteAccessService extends TypertRemoteService {
     stop(): Promise<void>;
     status(): Promise<unknown>;
     saveConfig(request: FullConfigRequest): Promise<unknown>;
+    private persistUsers;
     /**
      * Ticking "start with DSH" has to take effect on the save that ticks it, not at the next DSH
      * restart. The remount may also have left no child behind, so the tunnel is adopted here and
@@ -34,9 +35,37 @@ export declare class RemoteAccessService extends TypertRemoteService {
     restartTunnel(): Promise<unknown>;
     changePassword(request: PasswordChangeRequest): Promise<unknown>;
     revokeAllSessions(): Promise<unknown>;
+    listUsers(): Promise<unknown>;
+    createUser(request: {
+        username?: unknown;
+        password?: unknown;
+        role?: unknown;
+    }): Promise<unknown>;
+    private userConfigsAfter;
+    setUserPassword(request: {
+        userId?: unknown;
+        newPassword?: unknown;
+    }): Promise<unknown>;
+    setUserEnabled(request: {
+        userId?: unknown;
+        enabled?: unknown;
+    }): Promise<unknown>;
+    deleteUser(request: {
+        userId?: unknown;
+    }): Promise<unknown>;
+    renameUser(request: {
+        userId?: unknown;
+        username?: unknown;
+    }): Promise<unknown>;
+    listSessionOwners(): Promise<unknown>;
+    transferOwnership(request: {
+        sessionId?: unknown;
+        toUserId?: unknown;
+    }): Promise<unknown>;
     private createTunnel;
     private credentials;
     private resolveCredential;
+    private loadUsers;
     private loadPasswordHash;
 }
 export {};

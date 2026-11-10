@@ -22,10 +22,10 @@ input:focus-visible,button:focus-visible{outline:3px solid #567edd;outline-offse
 <main>
 <mark>DSH · Remote Access</mark>
 <h1>登录远程访问网关</h1>
-<p>验证管理员密码后，才能打开 DSH。请勿将 DSH 原始端口暴露到公网。</p>
+<p>使用账号和密码登录后，才能打开 DSH。请勿将 DSH 原始端口暴露到公网。</p>
 <form id="login-form">
 <label for="username">用户名</label><input id="username" name="username" autocomplete="username" value="admin" required>
-<label for="password">管理员密码</label><input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+<label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
 <button id="submit" type="submit">登录并进入 DSH</button><div id="error" role="alert" aria-live="polite"></div>
 </form>
 </main>

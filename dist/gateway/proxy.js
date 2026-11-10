@@ -2,7 +2,8 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { WebSocketServer, WebSocket } from 'ws';
 const hopByHop = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
-export function proxyHttp(req, res, target, maxRequestBodyBytes, upstreamCookie) {
+const MAX_INSPECTED_JSON_BYTES = 10 * 1024 * 1024;
+export function proxyHttp(req, res, target, maxRequestBodyBytes, upstreamCookie, options) {
     const transport = target.protocol === 'https' ? httpsRequest : httpRequest;
     const headers = { ...req.headers };
     const connectionTokens = typeof req.headers.connection === 'string' ? req.headers.connection.split(',').map((value) => value.trim().toLowerCase()).filter(Boolean) : [];
@@ -23,6 +24,8 @@ export function proxyHttp(req, res, target, maxRequestBodyBytes, upstreamCookie)
     delete headers['x-forwarded-proto'];
     delete headers.forwarded;
     headers.host = `${target.host}:${target.port}`;
+    if (options?.requestBody !== undefined)
+        headers['content-length'] = String(options.requestBody.length);
     const upstream = transport({ hostname: target.host, port: target.port, protocol: `${target.protocol}:`, method: req.method, path: req.url, headers }, (upstreamRes) => {
         const responseHeaders = { ...upstreamRes.headers };
         delete responseHeaders['set-cookie'];
@@ -61,8 +64,53 @@ export function proxyHttp(req, res, target, maxRequestBodyBytes, upstreamCookie)
             upstreamRes.resume();
             return;
         }
-        res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.statusMessage, responseHeaders);
-        upstreamRes.pipe(res);
+        const contentType = String(upstreamRes.headers['content-type'] ?? '');
+        const shouldInspect = !!options?.mapJsonResponse && contentType.includes('application/json') && (upstreamRes.statusCode ?? 0) >= 200 && (upstreamRes.statusCode ?? 0) < 300;
+        if (!shouldInspect) {
+            res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.statusMessage, responseHeaders);
+            upstreamRes.pipe(res);
+            return;
+        }
+        // Buffer the JSON body so the gateway can filter it for this user.
+        const chunks = [];
+        let size = 0;
+        let overflow = false;
+        upstreamRes.on('data', (chunk) => {
+            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            size += buffer.length;
+            if (size > MAX_INSPECTED_JSON_BYTES) {
+                overflow = true;
+                upstreamRes.destroy();
+                return;
+            }
+            chunks.push(buffer);
+        });
+        upstreamRes.on('end', () => {
+            if (overflow) {
+                if (!res.headersSent)
+                    res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ error: 'DSH upstream response is too large.' }));
+                return;
+            }
+            const raw = Buffer.concat(chunks).toString('utf8');
+            try {
+                const parsed = JSON.parse(raw);
+                const mapped = options.mapJsonResponse(parsed);
+                const body = JSON.stringify(mapped ?? parsed);
+                delete responseHeaders['content-length'];
+                res.writeHead(upstreamRes.statusCode ?? 200, upstreamRes.statusMessage, responseHeaders);
+                res.end(body);
+            }
+            catch {
+                res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.statusMessage, responseHeaders);
+                res.end(raw);
+            }
+        });
+        upstreamRes.on('error', () => {
+            if (!res.headersSent)
+                res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ error: 'DSH upstream is unavailable.' }));
+        });
     });
     const responseClosed = () => {
         if (!res.writableEnded)
@@ -75,6 +123,10 @@ export function proxyHttp(req, res, target, maxRequestBodyBytes, upstreamCookie)
             res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: 'DSH upstream is unavailable.' }));
     });
+    if (options?.requestBody !== undefined) {
+        upstream.end(options.requestBody);
+        return;
+    }
     let requestBytes = 0;
     let exceeded = false;
     req.on('data', (chunk) => {
@@ -91,7 +143,7 @@ export function proxyHttp(req, res, target, maxRequestBodyBytes, upstreamCookie)
     req.on('aborted', () => upstream.destroy());
     req.pipe(upstream);
 }
-export function bridgeWebSocket(socket, head, req, target, upstreamCookie) {
+export function bridgeWebSocket(socket, head, req, target, upstreamCookie, onClientMessage) {
     const upstreamUrl = `${target.protocol === 'https' ? 'wss' : 'ws'}://${target.host}:${target.port}${req.url ?? '/'}`;
     const protocols = typeof req.headers['sec-websocket-protocol'] === 'string' ? req.headers['sec-websocket-protocol'].split(',').map((item) => item.trim()) : undefined;
     const server = new WebSocketServer({ noServer: true, clientTracking: false, perMessageDeflate: false, maxPayload: 1024 * 1024 });
@@ -110,6 +162,20 @@ export function bridgeWebSocket(socket, head, req, target, upstreamCookie) {
         }, 15_000);
         connectTimeout.unref();
         client.on('message', (data, isBinary) => {
+            if (onClientMessage) {
+                try {
+                    if (!onClientMessage(data)) {
+                        client.close(1008, 'Not authorized for this session.');
+                        closeUpstream();
+                        return;
+                    }
+                }
+                catch {
+                    client.close(1008, 'Not authorized for this session.');
+                    closeUpstream();
+                    return;
+                }
+            }
             const message = { data, binary: isBinary };
             if (upstream.readyState === WebSocket.OPEN) {
                 if (upstream.bufferedAmount > maxBufferedBytes) {

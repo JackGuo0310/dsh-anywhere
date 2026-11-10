@@ -39,6 +39,7 @@ import { adoptTunnel, hostedTunnel, releaseTunnel, shutdownTunnel, tunnelKey } f
 import { reconcileGateway, releaseGateway, shutdownGateway } from './gateway/host.js';
 import { detectTailscale } from './network/tailscale.js';
 import { hashPassword } from './security/password.js';
+import { ADMIN_USER_ID, secretRefForUser, toUserMeta } from './security/users.js';
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 function redactConfig(config) {
     return {
@@ -54,6 +55,11 @@ function objectOf(value) {
 }
 function optionalSecret(value) {
     return typeof value === 'string' && value.length ? value : undefined;
+}
+function stringOf(value, field) {
+    if (typeof value !== 'string' || !value)
+        throw new Error(`${field} is required.`);
+    return value;
 }
 /** Whether a saved configuration asks for the tunnel to run by itself. */
 function startsWithDsh(config) {
@@ -72,6 +78,14 @@ let RemoteAccessService = (() => {
     let _restartTunnel_decorators;
     let _changePassword_decorators;
     let _revokeAllSessions_decorators;
+    let _listUsers_decorators;
+    let _createUser_decorators;
+    let _setUserPassword_decorators;
+    let _setUserEnabled_decorators;
+    let _deleteUser_decorators;
+    let _renameUser_decorators;
+    let _listSessionOwners_decorators;
+    let _transferOwnership_decorators;
     return class RemoteAccessService extends _classSuper {
         static {
             const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
@@ -84,6 +98,14 @@ let RemoteAccessService = (() => {
             _restartTunnel_decorators = [Remote('restartTunnel')];
             _changePassword_decorators = [Remote('changePassword')];
             _revokeAllSessions_decorators = [Remote('revokeAllSessions')];
+            _listUsers_decorators = [Remote('listUsers')];
+            _createUser_decorators = [Remote('createUser')];
+            _setUserPassword_decorators = [Remote('setUserPassword')];
+            _setUserEnabled_decorators = [Remote('setUserEnabled')];
+            _deleteUser_decorators = [Remote('deleteUser')];
+            _renameUser_decorators = [Remote('renameUser')];
+            _listSessionOwners_decorators = [Remote('listSessionOwners')];
+            _transferOwnership_decorators = [Remote('transferOwnership')];
             __esDecorate(this, null, _status_decorators, { kind: "method", name: "status", static: false, private: false, access: { has: obj => "status" in obj, get: obj => obj.status }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _saveConfig_decorators, { kind: "method", name: "saveConfig", static: false, private: false, access: { has: obj => "saveConfig" in obj, get: obj => obj.saveConfig }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _secretStatus_decorators, { kind: "method", name: "secretStatus", static: false, private: false, access: { has: obj => "secretStatus" in obj, get: obj => obj.secretStatus }, metadata: _metadata }, null, _instanceExtraInitializers);
@@ -93,6 +115,14 @@ let RemoteAccessService = (() => {
             __esDecorate(this, null, _restartTunnel_decorators, { kind: "method", name: "restartTunnel", static: false, private: false, access: { has: obj => "restartTunnel" in obj, get: obj => obj.restartTunnel }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _changePassword_decorators, { kind: "method", name: "changePassword", static: false, private: false, access: { has: obj => "changePassword" in obj, get: obj => obj.changePassword }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _revokeAllSessions_decorators, { kind: "method", name: "revokeAllSessions", static: false, private: false, access: { has: obj => "revokeAllSessions" in obj, get: obj => obj.revokeAllSessions }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _listUsers_decorators, { kind: "method", name: "listUsers", static: false, private: false, access: { has: obj => "listUsers" in obj, get: obj => obj.listUsers }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _createUser_decorators, { kind: "method", name: "createUser", static: false, private: false, access: { has: obj => "createUser" in obj, get: obj => obj.createUser }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _setUserPassword_decorators, { kind: "method", name: "setUserPassword", static: false, private: false, access: { has: obj => "setUserPassword" in obj, get: obj => obj.setUserPassword }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _setUserEnabled_decorators, { kind: "method", name: "setUserEnabled", static: false, private: false, access: { has: obj => "setUserEnabled" in obj, get: obj => obj.setUserEnabled }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _deleteUser_decorators, { kind: "method", name: "deleteUser", static: false, private: false, access: { has: obj => "deleteUser" in obj, get: obj => obj.deleteUser }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _renameUser_decorators, { kind: "method", name: "renameUser", static: false, private: false, access: { has: obj => "renameUser" in obj, get: obj => obj.renameUser }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _listSessionOwners_decorators, { kind: "method", name: "listSessionOwners", static: false, private: false, access: { has: obj => "listSessionOwners" in obj, get: obj => obj.listSessionOwners }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _transferOwnership_decorators, { kind: "method", name: "transferOwnership", static: false, private: false, access: { has: obj => "transferOwnership" in obj, get: obj => obj.transferOwnership }, metadata: _metadata }, null, _instanceExtraInitializers);
             if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
         }
         config = __runInitializers(this, _instanceExtraInitializers);
@@ -103,13 +133,14 @@ let RemoteAccessService = (() => {
             this.config = config;
         }
         async start() {
-            const passwordHash = await this.loadPasswordHash();
+            const usersWithHashes = await this.loadUsers();
+            const passwordHash = usersWithHashes.find((user) => user.role === 'admin')?.passwordHash;
             const connection = this.ctx.get('connection');
             if (!connection)
                 throw new Error('DSH Connection service is required to authenticate upstream browser requests.');
             const authenticatedUrl = () => connection.authenticatedUrl(`${this.config.target.protocol}://${this.config.target.host}:${this.config.target.port}/`);
             // The gateway outlives a configuration remount; only the addresses that changed rebind.
-            this.gateway = await reconcileGateway(this.config, passwordHash, authenticatedUrl);
+            this.gateway = await reconcileGateway(this.config, passwordHash, authenticatedUrl, usersWithHashes.length > 0 ? usersWithHashes : undefined);
             try {
                 this.tunnel = await adoptTunnel(tunnelKey(this.config), () => this.createTunnel());
                 if (this.tunnel && startsWithDsh(this.config))
@@ -141,7 +172,8 @@ let RemoteAccessService = (() => {
             }
         }
         async status() {
-            const passwordHash = this.gateway?.passwordRecord() ?? await this.loadPasswordHash();
+            const usersWithHashes = this.gateway ? this.gateway.listUsers().map((meta) => ({ ...meta, passwordHash: this.gateway.userById(meta.id)?.passwordHash })) : await this.loadUsers();
+            const administratorConfigured = usersWithHashes.some((user) => !!user.passwordHash);
             // A remount hands the running child to the next instance, so read the host when this one
             // was already disposed.
             const tunnel = this.tunnel ?? hostedTunnel();
@@ -150,15 +182,17 @@ let RemoteAccessService = (() => {
                 running: !!this.gateway,
                 bound: this.gateway?.boundAuthorities() ?? [],
                 addresses: this.gateway?.listenAddresses() ?? [],
-                administratorConfigured: !!passwordHash,
+                administratorConfigured,
+                users: usersWithHashes.map((user) => toUserMeta(user)),
                 tunnel: tunnel ? { id: tunnel.id, ...tunnel.status() } : undefined,
             };
         }
         async saveConfig(request) {
             const submitted = objectOf(request?.config);
             const secrets = objectOf(request?.secrets ?? {});
-            const administratorConfigured = !!(await this.loadPasswordHash());
-            const next = assertSafeConfig({ ...submitted, version: this.config.version, adminConfigured: administratorConfigured });
+            const administratorConfigured = (await this.loadUsers()).some((user) => !!user.passwordHash);
+            const submittedUsers = Array.isArray(submitted.users) ? submitted.users : this.config.users;
+            const next = assertSafeConfig({ ...submitted, version: this.config.version, adminConfigured: administratorConfigured, users: submittedUsers });
             const secretWrites = [
                 [next.frp?.tokenSecretRef, optionalSecret(secrets.frpToken)],
                 [next.frp?.stcpSecretRef, optionalSecret(secrets.stcpSecret)],
@@ -178,6 +212,16 @@ let RemoteAccessService = (() => {
             await editor.edit(entry, () => ({ ...next }));
             await this.startSavedTunnel(next, token, stcpSecret);
             return { saved: true, secretsUpdated: secretWrites.filter(([ref, value]) => ref && value).length };
+        }
+        async persistUsers(users) {
+            const next = assertSafeConfig({ ...this.config, users, version: this.config.version, adminConfigured: (await this.loadUsers()).some((user) => !!user.passwordHash) || users.length > 0 });
+            const editor = this.ctx.get('configEditor');
+            if (!editor)
+                return;
+            const entry = editor.entries().find((item) => item.options?.id === 'dsh-remote-access' || item.options?.name === '@dsh-community/dsh-remote-access');
+            if (!entry)
+                return;
+            await editor.edit(entry, () => ({ ...next }));
         }
         /**
          * Ticking "start with DSH" has to take effect on the save that ticks it, not at the next DSH
@@ -203,6 +247,8 @@ let RemoteAccessService = (() => {
                 frpToken: this.config.frp?.tokenSecretRef,
                 stcpSecret: this.config.frp?.stcpSecretRef,
             };
+            for (const user of this.config.users ?? [])
+                refs[`user:${user.id}`] = user.passwordSecretRef;
             const result = {};
             for (const [key, ref] of Object.entries(refs))
                 result[key] = ref ? await credentials.describe(ref) : { configured: false, writable: true };
@@ -232,7 +278,8 @@ let RemoteAccessService = (() => {
                 throw new Error('Administrator password credential reference is not configured.');
             if (!request || typeof request.newPassword !== 'string')
                 throw new Error('A new administrator password is required.');
-            const storedHash = await this.loadPasswordHash();
+            const usersWithHashes = await this.loadUsers();
+            const storedHash = usersWithHashes.find((user) => user.role === 'admin')?.passwordHash;
             const runtimeHash = this.gateway?.passwordRecord();
             const initializing = !storedHash && !runtimeHash;
             if (!initializing && !this.gateway)
@@ -242,6 +289,16 @@ let RemoteAccessService = (() => {
             if (initializing) {
                 const nextHash = await hashPassword(request.newPassword);
                 await this.credentials().set(this.config.adminPasswordSecretRef, nextHash);
+                if (this.gateway) {
+                    try {
+                        this.gateway.revokeUserSessions(ADMIN_USER_ID);
+                    }
+                    catch { /* no sessions yet */ }
+                }
+                await this.persistUsers([
+                    ...this.config.users.filter((user) => user.id !== ADMIN_USER_ID),
+                    { id: ADMIN_USER_ID, username: 'admin', role: 'admin', enabled: true, createdAt: new Date().toISOString(), passwordSecretRef: this.config.adminPasswordSecretRef },
+                ]);
                 return { changed: true, initialized: true, sessionsRevoked: false };
             }
             const nextHash = await this.gateway.changeAdminPassword(request.currentPassword, request.newPassword);
@@ -253,6 +310,9 @@ let RemoteAccessService = (() => {
                 await this.stop();
                 throw error;
             }
+            await this.persistUsers([
+                ...this.config.users.map((user) => user.id === ADMIN_USER_ID ? { ...user, passwordSecretRef: user.passwordSecretRef ?? this.config.adminPasswordSecretRef } : user),
+            ]);
             return { changed: true, initialized: false, sessionsRevoked: true };
         }
         async revokeAllSessions() {
@@ -260,6 +320,123 @@ let RemoteAccessService = (() => {
                 throw new Error('Gateway is not running.');
             this.gateway.revokeAllSessions();
             return { revoked: true };
+        }
+        async listUsers() {
+            if (this.gateway)
+                return { users: this.gateway.listUsers() };
+            return { users: (await this.loadUsers()).map((user) => toUserMeta(user)) };
+        }
+        async createUser(request) {
+            const username = stringOf(request?.username, 'username');
+            const password = stringOf(request?.password, 'password');
+            const role = request?.role === 'admin' ? 'admin' : 'user';
+            if (this.gateway) {
+                const meta = await this.gateway.createUser({ username, password, role });
+                const secretRef = secretRefForUser(meta.id);
+                const hash = this.gateway.userById(meta.id)?.passwordHash;
+                if (hash)
+                    await this.credentials().set(secretRef, hash);
+                const userConfigs = await this.userConfigsAfter(`${meta.id}:${meta.username}`);
+                await this.persistUsers(userConfigs);
+                return { user: meta };
+            }
+            const hash = await hashPassword(password);
+            const id = username.toLowerCase().replace(/[^a-z0-9_-]/g, '_') || 'user';
+            const secretRef = secretRefForUser(id);
+            await this.credentials().set(secretRef, hash);
+            const configs = await this.userConfigsAfter(`${id}:${username}`);
+            await this.persistUsers(configs);
+            return { user: { id, username, role, enabled: true, createdAt: new Date().toISOString() } };
+        }
+        async userConfigsAfter(key) {
+            const existing = this.gateway ? this.gateway.listUsers() : (await this.loadUsers()).map((user) => toUserMeta(user));
+            const next = existing.map((meta) => {
+                const persisted = this.config.users.find((item) => item.id === meta.id);
+                if (persisted)
+                    return persisted;
+                if (`${meta.id}:${meta.username}` === key) {
+                    return { id: meta.id, username: meta.username, role: meta.role, enabled: meta.enabled, createdAt: meta.createdAt, passwordSecretRef: secretRefForUser(meta.id) };
+                }
+                return { id: meta.id, username: meta.username, role: meta.role, enabled: meta.enabled, createdAt: meta.createdAt, passwordSecretRef: secretRefForUser(meta.id) };
+            });
+            for (const persisted of this.config.users)
+                if (!next.some((item) => item.id === persisted.id))
+                    next.push(persisted);
+            return next;
+        }
+        async setUserPassword(request) {
+            const userId = stringOf(request?.userId, 'userId');
+            const newPassword = stringOf(request?.newPassword, 'newPassword');
+            if (this.gateway) {
+                const hash = await this.gateway.changeUserPasswordByAdmin(userId, newPassword);
+                const secretRef = this.config.users.find((item) => item.id === userId)?.passwordSecretRef ?? secretRefForUser(userId);
+                await this.credentials().set(secretRef, hash);
+                return { changed: true, sessionsRevoked: true };
+            }
+            const hash = await hashPassword(newPassword);
+            const secretRef = this.config.users.find((item) => item.id === userId)?.passwordSecretRef ?? secretRefForUser(userId);
+            await this.credentials().set(secretRef, hash);
+            return { changed: true, sessionsRevoked: true };
+        }
+        async setUserEnabled(request) {
+            const userId = stringOf(request?.userId, 'userId');
+            const enabled = request?.enabled === true;
+            if (this.gateway) {
+                const meta = this.gateway.setUserEnabled(userId, enabled);
+                const users = this.config.users.map((item) => item.id === userId ? { ...item, enabled } : item);
+                await this.persistUsers(users);
+                return { user: meta };
+            }
+            const users = this.config.users.map((item) => item.id === userId ? { ...item, enabled } : item);
+            if (!users.some((item) => item.id === userId))
+                throw new Error('User not found.');
+            if (userId === ADMIN_USER_ID && !enabled && users.filter((item) => item.role === 'admin' && item.enabled).length === 0)
+                throw new Error('At least one enabled administrator is required.');
+            await this.persistUsers(users);
+            const updated = users.find((item) => item.id === userId);
+            return { user: { id: updated.id, username: updated.username, role: updated.role, enabled: updated.enabled, createdAt: updated.createdAt } };
+        }
+        async deleteUser(request) {
+            const userId = stringOf(request?.userId, 'userId');
+            if (this.gateway) {
+                const meta = this.gateway.deleteUser(userId);
+                await this.persistUsers(this.config.users.filter((item) => item.id !== userId));
+                return { deleted: meta };
+            }
+            const target = this.config.users.find((item) => item.id === userId);
+            if (!target)
+                throw new Error('User not found.');
+            if (target.role === 'admin' && this.config.users.filter((item) => item.role === 'admin').length <= 1)
+                throw new Error('At least one administrator user is required.');
+            await this.persistUsers(this.config.users.filter((item) => item.id !== userId));
+            return { deleted: { id: target.id, username: target.username, role: target.role, enabled: target.enabled, createdAt: target.createdAt } };
+        }
+        async renameUser(request) {
+            const userId = stringOf(request?.userId, 'userId');
+            const username = stringOf(request?.username, 'username');
+            if (this.gateway) {
+                const meta = await this.gateway.renameUser(userId, username);
+                const users = this.config.users.map((item) => item.id === userId ? { ...item, username } : item);
+                await this.persistUsers(users);
+                return { user: meta };
+            }
+            const users = this.config.users.map((item) => item.id === userId ? { ...item, username } : item);
+            await this.persistUsers(users);
+            const updated = users.find((item) => item.id === userId);
+            return { user: { id: updated.id, username: updated.username, role: updated.role, enabled: updated.enabled, createdAt: updated.createdAt } };
+        }
+        async listSessionOwners() {
+            if (!this.gateway)
+                throw new Error('Gateway is not running.');
+            return { owners: this.gateway.listSessionOwners(), users: this.gateway.listUsers() };
+        }
+        async transferOwnership(request) {
+            if (!this.gateway)
+                throw new Error('Gateway is not running.');
+            const sessionId = stringOf(request?.sessionId, 'sessionId');
+            const toUserId = stringOf(request?.toUserId, 'userId');
+            this.gateway.transferOwnership(sessionId, toUserId);
+            return { transferred: true, sessionId, ownerUserId: toUserId };
         }
         async createTunnel(config = this.config, token, stcpSecret) {
             // The switch decides whether the tunnel runs. The provider settings stay saved, so
@@ -291,8 +468,24 @@ let RemoteAccessService = (() => {
                 return undefined;
             return (await this.credentials().resolve(ref))?.value;
         }
+        async loadUsers() {
+            const users = this.config.users ?? [];
+            const out = [];
+            for (const user of users) {
+                const secretRef = user.passwordSecretRef ?? (user.role === 'admin' && user.id === ADMIN_USER_ID ? this.config.adminPasswordSecretRef : undefined);
+                const passwordHash = await this.resolveCredential(secretRef);
+                out.push({ id: user.id, username: user.username, role: user.role, enabled: user.enabled, createdAt: user.createdAt, passwordHash });
+            }
+            if (out.length === 0) {
+                const legacyHash = await this.resolveCredential(this.config.adminPasswordSecretRef);
+                if (legacyHash)
+                    out.push({ id: ADMIN_USER_ID, username: 'admin', role: 'admin', enabled: true, createdAt: '1970-01-01T00:00:00.000Z', passwordHash: legacyHash });
+            }
+            return out;
+        }
         async loadPasswordHash() {
-            return this.resolveCredential(this.config.adminPasswordSecretRef);
+            const users = await this.loadUsers();
+            return users.find((user) => user.role === 'admin')?.passwordHash;
         }
     };
 })();

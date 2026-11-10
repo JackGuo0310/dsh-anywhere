@@ -110,7 +110,31 @@
       "frpTokenRefRequired": "Token authentication requires a credential reference.",
       "frpDomainRequired": "HTTP/HTTPS FRP requires a public domain.",
       "stcpRefRequired": "STCP requires a secret credential reference.",
-      "customCommandRequired": "A custom tunnel requires a command executable."
+      "customCommandRequired": "A custom tunnel requires a command executable.",
+      "usersTitle": "Users",
+      "usersBody": "Manage gateway users. Subusers sign in with their own account and only see their own sessions. Password hashes are never shown.",
+      "username": "Username",
+      "role": "Role",
+      "roleAdmin": "Administrator",
+      "roleUser": "Subuser",
+      "enabledLabel": "Enabled",
+      "disabledLabel": "Disabled",
+      "createUser": "Create user",
+      "userCreated": "User created.",
+      "userUpdated": "User updated.",
+      "userDeleted": "User deleted. Their sessions now belong to an administrator.",
+      "savePassword": "Save password",
+      "disableUser": "Disable",
+      "enableUser": "Enable",
+      "deleteUser": "Delete",
+      "userListTitle": "User list",
+      "userListEmpty": "No subusers yet. Create one above.",
+      "sessionOwnersTitle": "Session ownership",
+      "sessionId": "Session ID",
+      "transferTo": "Transfer to",
+      "transferOwnership": "Transfer ownership",
+      "ownershipTransferred": "Ownership transferred.",
+      "ownersEmpty": "No explicit ownership assigned yet. Newly created sessions are assigned to their creator automatically."
     },
     "zh": {
       "title": "\u8FDC\u7A0B\u8BBF\u95EE\u7F51\u5173",
@@ -219,12 +243,36 @@
       "frpTokenRefRequired": "Token \u8BA4\u8BC1\u9700\u8981\u586B\u5199\u51ED\u636E\u5F15\u7528\u3002",
       "frpDomainRequired": "HTTP/HTTPS FRP \u9700\u8981\u586B\u5199\u516C\u7F51\u57DF\u540D\u3002",
       "stcpRefRequired": "STCP \u9700\u8981\u586B\u5199\u5BC6\u94A5\u51ED\u636E\u5F15\u7528\u3002",
-      "customCommandRequired": "\u81EA\u5B9A\u4E49\u96A7\u9053\u9700\u8981\u586B\u5199\u547D\u4EE4\u7A0B\u5E8F\u3002"
+      "customCommandRequired": "\u81EA\u5B9A\u4E49\u96A7\u9053\u9700\u8981\u586B\u5199\u547D\u4EE4\u7A0B\u5E8F\u3002",
+      "usersTitle": "\u7528\u6237",
+      "usersBody": "\u7BA1\u7406\u7F51\u5173\u7528\u6237\u3002\u5B50\u7528\u6237\u7528\u81EA\u5DF1\u7684\u8D26\u53F7\u767B\u5F55\uFF0C\u53EA\u80FD\u770B\u5230\u81EA\u5DF1\u7684\u4F1A\u8BDD\u3002\u5BC6\u7801\u54C8\u5E0C\u4E0D\u4F1A\u663E\u793A\u3002",
+      "username": "\u7528\u6237\u540D",
+      "role": "\u89D2\u8272",
+      "roleAdmin": "\u7BA1\u7406\u5458",
+      "roleUser": "\u5B50\u7528\u6237",
+      "enabledLabel": "\u5DF2\u542F\u7528",
+      "disabledLabel": "\u5DF2\u7981\u7528",
+      "createUser": "\u521B\u5EFA\u7528\u6237",
+      "userCreated": "\u7528\u6237\u5DF2\u521B\u5EFA\u3002",
+      "userUpdated": "\u7528\u6237\u5DF2\u66F4\u65B0\u3002",
+      "userDeleted": "\u7528\u6237\u5DF2\u5220\u9664\uFF0C\u5176\u4F1A\u8BDD\u5DF2\u8F6C\u7ED9\u7BA1\u7406\u5458\u3002",
+      "savePassword": "\u4FDD\u5B58\u5BC6\u7801",
+      "disableUser": "\u7981\u7528",
+      "enableUser": "\u542F\u7528",
+      "deleteUser": "\u5220\u9664",
+      "userListTitle": "\u7528\u6237\u5217\u8868",
+      "userListEmpty": "\u6682\u65E0\u5B50\u7528\u6237\uFF0C\u5728\u4E0A\u65B9\u521B\u5EFA\u4E00\u4E2A\u3002",
+      "sessionOwnersTitle": "\u4F1A\u8BDD\u5F52\u5C5E",
+      "sessionId": "\u4F1A\u8BDD ID",
+      "transferTo": "\u8F6C\u79FB\u7ED9",
+      "transferOwnership": "\u8F6C\u79FB\u5F52\u5C5E",
+      "ownershipTransferred": "\u5F52\u5C5E\u5DF2\u8F6C\u79FB\u3002",
+      "ownersEmpty": "\u6682\u65E0\u663E\u5F0F\u5F52\u5C5E\u3002\u65B0\u521B\u5EFA\u7684\u4F1A\u8BDD\u4F1A\u81EA\u52A8\u5F52\u5230\u521B\u5EFA\u8005\u3002"
     }
   };
 
   // src/version.generated.ts
-  var pluginVersion = "0.2.10";
+  var pluginVersion = "0.3.0";
 
   // src/client-module.ts
   var sectionId = "dsh-remote-access";
@@ -404,7 +452,93 @@
       h("section", { className: "dsh-remote-card" }, h("h2", null, t("overviewTitle")), h("div", { className: "dsh-remote-status-grid" }, ...[[t("gatewayRunning"), status.running ? t("yes") : t("no")], [t("administratorReady"), status.administratorConfigured ? t("yes") : t("no")], [t("listenAddress"), status.bound?.length ? status.bound.join(" \xB7 ") : t("notRunning")], [t("tunnelState"), status.tunnel ? tunnel.state ?? tunnel.id : t("notConfigured")]].map(([label, value]) => h("div", { className: "dsh-remote-row", key: label }, h("span", null, label), h("span", { className: "dsh-remote-value" }, value)))), h("div", { className: "dsh-remote-actions" }, ...["status"].map((method) => h("button", { className: "dsh-remote-button", disabled: !!busy, onClick: () => invoke(method), key: method }, t("refreshStatus")))), feedback && feedbackArea === "overview" ? h("div", { className: "dsh-remote-feedback wide", "data-tone": feedback.tone, role: feedback.tone === "error" ? "alert" : "status" }, feedback.message) : null),
       h("section", { className: "dsh-remote-card" }, h("h2", null, t("configurationTitle")), h("p", null, t("configurationBody")), h("div", { className: "dsh-remote-fields" }, check("enabled", "enableGateway"), h("div", { className: "dsh-remote-subtitle wide" }, t("accessMode")), h("div", { className: "dsh-remote-mode wide" }, check("local", "modeLocal"), modeHint("local", form.local === true)), h("div", { className: "dsh-remote-mode wide" }, check("lan", "modeLan"), action("discoverNetwork", "discoverNetwork"), modeHint("lan", form.lan === true)), areaFeedback("lan"), h("div", { className: "dsh-remote-mode wide" }, check("tailscale", "modeTailscale"), action("detectTailscale", "detectTailscale"), modeHint("tailscale", form.tailscale === true)), areaFeedback("tailscale"), input("listenPort", "gatewayPort", "number"), input("targetHost", "targetHost"), input("targetPort", "targetPort", "number"), select("targetProtocol", "targetProtocol", [["http", "protocolHttp"], ["https", "protocolHttps"]]), input("sessionTtlMinutes", "sessionTtlMinutes", "number"), input("maxRequestBodyBytes", "maxRequestBodyBytes", "number"), input("adminPasswordSecretRef", "adminPasswordSecretRef"), h("label", { className: "wide" }, t("trustedProxyCidrs"), h("textarea", { value: form.trustedProxyCidrs, disabled: !!busy, onChange: (e) => set("trustedProxyCidrs", e.target.value) })), h("div", { className: "dsh-remote-subtitle wide" }, t("tunnelConfiguration")), h("div", { className: "dsh-remote-mode wide" }, check("tunnelEnabled", "modeTunnel")), form.tunnelEnabled ? input("publicBaseUrl", "publicBaseUrl", "url") : null, form.tunnelEnabled ? select("tunnelProvider", "tunnelProvider", [["none", "providerNone"], ["frp", "providerFrp"], ["custom", "providerCustom"]]) : null, form.tunnelEnabled && form.tunnelProvider === "frp" ? [input("frpExecutablePath", "frpExecutablePath"), input("frpServerAddress", "frpServerAddress"), input("frpServerPort", "frpServerPort", "number"), select("frpAuthMethod", "frpAuthMethod", [["token", "authToken"], ["oidc", "authOidc"], ["none", "authNone"]]), select("frpTransport", "frpTransport", [["https", "protocolHttps"], ["http", "protocolHttp"], ["stcp", "transportStcp"]]), input("frpCustomDomain", "frpCustomDomain"), check("frpTlsEnabled", "frpTlsEnabled"), check("frpStartWithDsh", "frpStartWithDsh"), form.frpAuthMethod === "token" ? input("frpTokenSecretRef", "frpTokenSecretRef") : null, form.frpAuthMethod === "token" ? input("frpToken", "frpToken", "password") : null, form.frpTransport === "stcp" ? input("frpStcpSecretRef", "frpStcpSecretRef") : null, form.frpTransport === "stcp" ? input("frpStcpSecret", "frpStcpSecret", "password") : null] : null, form.tunnelProvider === "custom" ? [input("customCommand", "customCommand", "text", true), h("label", { className: "wide" }, t("customArgs"), h("textarea", { value: form.customArgs, disabled: !!busy, onChange: (e) => set("customArgs", e.target.value) }))] : null), h("div", { className: "dsh-remote-actions" }, h("button", { className: "dsh-remote-button dsh-remote-button-primary", disabled: !!busy || !status.administratorConfigured, onClick: save }, busy === "saveConfig" ? t("working") : t("saveAndApply"))), feedback && feedbackArea === "save" ? h("div", { className: "dsh-remote-feedback wide", "data-tone": feedback.tone, role: feedback.tone === "error" ? "alert" : "status" }, feedback.message) : null),
       h("section", { className: "dsh-remote-card" }, h("h2", null, t(status.administratorConfigured ? "changePasswordTitle" : "initializePasswordTitle")), h("p", null, t(status.administratorConfigured ? "changePasswordBody" : "initializePasswordBody")), h("div", { className: "dsh-remote-fields" }, status.administratorConfigured ? h("label", null, t("currentPassword"), h("input", { type: "password", value: currentPassword, onChange: (e) => setCurrentPassword(e.target.value) })) : null, h("label", null, t("newPassword"), h("input", { type: "password", value: newPassword, onChange: (e) => setNewPassword(e.target.value) })), h("label", null, t("confirmPassword"), h("input", { type: "password", value: confirmPassword, onChange: (e) => setConfirmPassword(e.target.value) }))), h("div", { className: "dsh-remote-actions" }, h("button", { className: "dsh-remote-button dsh-remote-button-primary", disabled: !!busy, onClick: changePassword }, t(status.administratorConfigured ? "changePassword" : "initializePassword")))),
-      h("section", { className: "dsh-remote-card" }, h("h2", null, t("tunnelTitle")), h("p", null, t("tunnelBody")), h("div", { className: "dsh-remote-actions" }, h("button", { className: "dsh-remote-button dsh-remote-button-primary", disabled: !!busy, onClick: () => invoke("startTunnel") }, t("startTunnel")), h("button", { className: "dsh-remote-button", disabled: !!busy, onClick: () => invoke("restartTunnel") }, t("restartTunnel")), h("button", { className: "dsh-remote-button", disabled: !!busy || !status.running, onClick: () => invoke("revokeAllSessions") }, t("revokeSessions"))))
+      h("section", { className: "dsh-remote-card" }, h("h2", null, t("tunnelTitle")), h("p", null, t("tunnelBody")), h("div", { className: "dsh-remote-actions" }, h("button", { className: "dsh-remote-button dsh-remote-button-primary", disabled: !!busy, onClick: () => invoke("startTunnel") }, t("startTunnel")), h("button", { className: "dsh-remote-button", disabled: !!busy, onClick: () => invoke("restartTunnel") }, t("restartTunnel")), h("button", { className: "dsh-remote-button", disabled: !!busy || !status.running, onClick: () => invoke("revokeAllSessions") }, t("revokeSessions")))),
+      h(UsersSection, { t, call, React })
+    );
+  }
+  function UsersSection({ t, call, React }) {
+    const h = React.createElement;
+    const [users, setUsers] = React.useState([]);
+    const [owners, setOwners] = React.useState([]);
+    const [busy, setBusy] = React.useState("");
+    const [feedback, setFeedback] = React.useState(void 0);
+    const [newUsername, setNewUsername] = React.useState("");
+    const [newPassword, setNewPassword] = React.useState("");
+    const [newRole, setNewRole] = React.useState("user");
+    const [editPasswords, setEditPasswords] = React.useState({});
+    const [transferSessionId, setTransferSessionId] = React.useState("");
+    const [transferUser, setTransferUser] = React.useState("");
+    const load = React.useCallback(async () => {
+      try {
+        const u = objectOf(await call("listUsers"));
+        setUsers(Array.isArray(u.users) ? u.users : []);
+        try {
+          const o = objectOf(await call("listSessionOwners"));
+          setOwners(Array.isArray(o.owners) ? o.owners : []);
+        } catch {
+          setOwners([]);
+        }
+      } catch {
+      }
+    }, [call]);
+    React.useEffect(() => {
+      void load();
+    }, [load]);
+    const run = React.useCallback(async (method, args, messageKey) => {
+      setBusy(method);
+      setFeedback(void 0);
+      try {
+        await call(method, args);
+        setFeedback({ tone: "success", message: t(messageKey) });
+        await load();
+      } catch (error) {
+        setFeedback({ tone: "error", message: error instanceof Error ? error.message : String(error) });
+      } finally {
+        setBusy("");
+      }
+    }, [call, load, t]);
+    const setEdit = (id, value) => setEditPasswords((previous) => ({ ...previous, [id]: value }));
+    return h(
+      "section",
+      { className: "dsh-remote-card" },
+      h("h2", null, t("usersTitle")),
+      h("p", null, t("usersBody")),
+      feedback ? h("div", { className: "dsh-remote-feedback wide", "data-tone": feedback.tone, role: feedback.tone === "error" ? "alert" : "status" }, feedback.message) : null,
+      h(
+        "div",
+        { className: "dsh-remote-fields" },
+        h("label", null, t("username"), h("input", { value: newUsername, disabled: !!busy, placeholder: "alice", onChange: (e) => setNewUsername(e.target.value) })),
+        h("label", null, t("newPassword"), h("input", { type: "password", value: newPassword, disabled: !!busy, onChange: (e) => setNewPassword(e.target.value) })),
+        h("label", null, t("role"), h("select", { value: newRole, disabled: !!busy, onChange: (e) => setNewRole(e.target.value) }, h("option", { value: "user" }, t("roleUser")), h("option", { value: "admin" }, t("roleAdmin")))),
+        h("div", { className: "dsh-remote-actions" }, h("button", { className: "dsh-remote-button dsh-remote-button-primary", disabled: !!busy || !newUsername.trim() || newPassword.length < 10, onClick: () => void (async () => {
+          await run("createUser", { request: { username: newUsername.trim(), password: newPassword, role: newRole } }, "userCreated");
+          setNewUsername("");
+          setNewPassword("");
+        })() }, t("createUser")))
+      ),
+      h(
+        "div",
+        { className: "dsh-remote-fields" },
+        h("div", { className: "dsh-remote-subtitle wide" }, t("userListTitle")),
+        ...users.length ? users.map((user) => h(
+          "div",
+          { className: "dsh-remote-mode wide", key: user.id },
+          h("span", null, `${user.username} \xB7 ${user.role === "admin" ? t("roleAdmin") : t("roleUser")} \xB7 ${user.enabled ? t("enabledLabel") : t("disabledLabel")}`),
+          h("input", { type: "password", placeholder: t("newPassword"), value: editPasswords[user.id] ?? "", disabled: !!busy, onChange: (e) => setEdit(user.id, e.target.value) }),
+          h("button", { className: "dsh-remote-button", disabled: !!busy || !editPasswords[user.id] || editPasswords[user.id].length < 10, onClick: () => void run("setUserPassword", { request: { userId: user.id, newPassword: editPasswords[user.id] } }, "passwordChanged") }, t("savePassword")),
+          h("button", { className: "dsh-remote-button", disabled: !!busy, onClick: () => void run("setUserEnabled", { request: { userId: user.id, enabled: !user.enabled } }, "userUpdated") }, user.enabled ? t("disableUser") : t("enableUser")),
+          h("button", { className: "dsh-remote-button", disabled: !!busy, onClick: () => void run("deleteUser", { request: { userId: user.id } }, "userDeleted") }, t("deleteUser"))
+        )) : [h("p", { className: "dsh-remote-hint" }, t("userListEmpty"))],
+        h(
+          "div",
+          { className: "dsh-remote-fields" },
+          h("div", { className: "dsh-remote-subtitle wide" }, t("sessionOwnersTitle")),
+          h("label", null, t("sessionId"), h("input", { value: transferSessionId, disabled: !!busy, onChange: (e) => setTransferSessionId(e.target.value) })),
+          h("label", null, t("transferTo"), h("select", { value: transferUser, disabled: !!busy, onChange: (e) => setTransferUser(e.target.value) }, h("option", { value: "" }, ""), ...users.map((user) => h("option", { value: user.id, key: user.id }, user.username)))),
+          h("div", { className: "dsh-remote-actions" }, h("button", { className: "dsh-remote-button dsh-remote-button-primary", disabled: !!busy || !transferSessionId.trim() || !transferUser, onClick: () => void run("transferOwnership", { request: { sessionId: transferSessionId.trim(), toUserId: transferUser } }, "ownershipTransferred") }, t("transferOwnership"))),
+          ...owners.length ? owners.map((owner) => h("span", { className: "dsh-remote-hint", key: owner.sessionId }, `${owner.sessionId} \u2192 ${users.find((u) => u.id === owner.ownerUserId)?.username ?? owner.ownerUserId}`)) : [h("p", { className: "dsh-remote-hint" }, t("ownersEmpty"))]
+        )
+      )
     );
   }
   async function callRemoteHost(ctx, method, args = {}) {

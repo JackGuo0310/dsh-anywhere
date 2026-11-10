@@ -1,4 +1,5 @@
 import { type RemoteAccessConfig } from '../config.js';
+import type { UserMeta, UserRecord } from '../security/users.js';
 export declare class RemoteGateway {
     private config;
     private authenticatedUrl?;
@@ -15,14 +16,14 @@ export declare class RemoteGateway {
     private readonly pendingUpstreamSessions;
     private readonly sessionGenerations;
     private authEpoch;
-    constructor(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: (() => string) | undefined);
+    constructor(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: (() => string) | undefined, users?: UserRecord[]);
     start(): Promise<void>;
     /**
      * Adopt a new configuration without dropping unrelated connections. Existing listeners and
      * their live sockets stay up; only added addresses bind and only removed ones close. Sessions
      * survive, so saving settings does not log every browser out.
      */
-    reconfigure(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: () => string): Promise<void>;
+    reconfigure(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: () => string, users?: UserRecord[]): Promise<void>;
     /** Bind newly enabled addresses and release disabled ones, leaving everything else untouched. */
     private syncListeners;
     private release;
@@ -31,6 +32,29 @@ export declare class RemoteGateway {
     bootstrapAdmin(password: string): Promise<string>;
     changeAdminPassword(currentPassword: string, nextPassword: string): Promise<string>;
     passwordRecord(): string | undefined;
+    listUsers(): UserMeta[];
+    userById(userId: string): UserRecord | undefined;
+    createUser(input: {
+        username: string;
+        password: string;
+        role: 'admin' | 'user';
+    }): Promise<UserMeta>;
+    changeUserPasswordByAdmin(userId: string, newPassword: string): Promise<string>;
+    renameUser(userId: string, username: string): Promise<UserMeta>;
+    setUserEnabled(userId: string, enabled: boolean): UserMeta;
+    deleteUser(userId: string): UserMeta;
+    listSessionOwners(): Array<{
+        sessionId: string;
+        ownerUserId: string;
+    }>;
+    transferOwnership(sessionId: string, toUserId: string): void;
+    isSessionVisible(user: {
+        id: string;
+        role: 'admin' | 'user';
+    }, sessionId: string): boolean;
+    /** Revoke one user's gateway sessions (every entry) and drop their upstream cookies. */
+    revokeUserSessions(userId: string): void;
+    private clearUpstreamForUser;
     revokeAllSessions(): void;
     /** Addresses this gateway actually bound, for the settings page. */
     boundAuthorities(): string[];
@@ -47,6 +71,8 @@ export declare class RemoteGateway {
     private loginRedirect;
     private readJson;
     private handle;
+    /** Read a request body with the same limit as the proxy, for inspection. */
+    private readBody;
     private handleUpgrade;
 }
 //# sourceMappingURL=remote-gateway.d.ts.map

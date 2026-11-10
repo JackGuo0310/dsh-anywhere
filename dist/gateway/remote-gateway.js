@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { URL } from 'node:url';
 import { resolveBindAddresses } from '../config.js';
 import { AuthService, normalizeAuthority } from '../security/auth.js';
+import { extractRequestSessionIds, extractSessionIdsFromJson, extractSessionIdsFromUrl, filterJsonForUser, tryParseJsonBody } from './session-access.js';
 import { effectiveAuthority, hostAllowed, originAllowed, proxyWriteAllowed, websocketOriginAllowed } from '../security/request-policy.js';
 import { loginPage } from './login-page.js';
 import { proxyHttp, bridgeWebSocket } from './proxy.js';
@@ -67,11 +68,12 @@ export class RemoteGateway {
     pendingUpstreamSessions = new Map();
     sessionGenerations = new Map();
     authEpoch = 0;
-    constructor(config, passwordHash, authenticatedUrl) {
+    constructor(config, passwordHash, authenticatedUrl, users) {
         this.config = config;
         this.authenticatedUrl = authenticatedUrl;
         this.auth = new AuthService({
-            passwordHash,
+            passwordHash: users && users.length > 0 ? undefined : passwordHash,
+            users: users && users.length > 0 ? users : undefined,
             sessionTtlMinutes: config.sessionTtlMinutes,
             trustedProxies: config.trustedProxyCidrs
         });
@@ -92,13 +94,24 @@ export class RemoteGateway {
      * their live sockets stay up; only added addresses bind and only removed ones close. Sessions
      * survive, so saving settings does not log every browser out.
      */
-    async reconfigure(config, passwordHash, authenticatedUrl) {
+    async reconfigure(config, passwordHash, authenticatedUrl, users) {
         const previous = this.config;
         this.config = config;
         this.authenticatedUrl = authenticatedUrl ?? this.authenticatedUrl;
         this.auth.updateOptions({ sessionTtlMinutes: config.sessionTtlMinutes, trustedProxies: config.trustedProxyCidrs });
         // A changed administrator password invalidates every session; anything else preserves them.
-        if (passwordHash !== undefined && passwordHash !== this.auth.passwordRecord()) {
+        if (users && users.length > 0) {
+            const revoked = this.auth.syncUsers(users);
+            if (revoked.length > 0) {
+                this.authEpoch++;
+                for (const id of revoked) {
+                    this.upstreamSessions.delete(id);
+                    this.pendingUpstreamSessions.delete(id);
+                    this.sessionGenerations.delete(id);
+                }
+            }
+        }
+        else if (passwordHash !== undefined && passwordHash !== this.auth.passwordRecord()) {
             this.auth.setPasswordHash(passwordHash);
             this.revokeAllSessions();
         }
@@ -191,6 +204,46 @@ export class RemoteGateway {
         return hash;
     }
     passwordRecord() { return this.auth.passwordRecord(); }
+    listUsers() { return this.auth.listUsers(); }
+    userById(userId) { return this.auth.userById(userId); }
+    async createUser(input) { return this.auth.createUser(input); }
+    async changeUserPasswordByAdmin(userId, newPassword) {
+        const hash = await this.auth.setUserPasswordByAdmin(userId, newPassword);
+        this.clearUpstreamForUser(userId);
+        return hash;
+    }
+    async renameUser(userId, username) { return this.auth.renameUser(userId, username); }
+    setUserEnabled(userId, enabled) {
+        const meta = this.auth.setUserEnabled(userId, enabled);
+        if (!enabled)
+            this.clearUpstreamForUser(userId);
+        return meta;
+    }
+    deleteUser(userId) {
+        const meta = this.auth.deleteUser(userId);
+        this.clearUpstreamForUser(userId);
+        return meta;
+    }
+    listSessionOwners() { return this.auth.listSessionOwners(); }
+    transferOwnership(sessionId, toUserId) { this.auth.transferOwnership(sessionId, toUserId); }
+    isSessionVisible(user, sessionId) { return this.auth.isSessionVisible(user, sessionId); }
+    /** Revoke one user's gateway sessions (every entry) and drop their upstream cookies. */
+    revokeUserSessions(userId) {
+        const revoked = this.auth.revokeUserSessions(userId);
+        this.authEpoch++;
+        for (const id of revoked) {
+            this.upstreamSessions.delete(id);
+            this.pendingUpstreamSessions.delete(id);
+            this.sessionGenerations.delete(id);
+        }
+    }
+    clearUpstreamForUser(userId) {
+        for (const session of this.auth.sessions.listByUser(userId)) {
+            this.upstreamSessions.delete(session.id);
+            this.pendingUpstreamSessions.delete(session.id);
+            this.sessionGenerations.delete(session.id);
+        }
+    }
     revokeAllSessions() { this.authEpoch++; this.auth.revokeAll(); this.upstreamSessions.clear(); this.pendingUpstreamSessions.clear(); this.sessionGenerations.clear(); }
     /** Addresses this gateway actually bound, for the settings page. */
     boundAuthorities() { return [...this.allowedAuthorities]; }
@@ -374,14 +427,59 @@ export class RemoteGateway {
                 return this.json(res, 401, { error: 'Session expired.' });
             if (this.authenticatedUrl && !cookie)
                 return this.json(res, 401, { error: 'Session expired.' });
-            proxyHttp(req, res, this.config.target, this.config.maxRequestBodyBytes, cookie);
+            const user = this.auth.userById(session.userId);
+            const needsInspection = user.role !== 'admin' || (req.method ?? 'GET') !== 'GET';
+            if (!needsInspection) {
+                proxyHttp(req, res, this.config.target, this.config.maxRequestBodyBytes, cookie);
+                return;
+            }
+            // Read the body so ownership can be decided from its session ids; replay it upstream.
+            const requestBody = await this.readBody(req);
+            const parsedBody = tryParseJsonBody(requestBody);
+            const requested = extractRequestSessionIds(url, parsedBody);
+            for (const sessionId of requested) {
+                if (!this.auth.isSessionVisible(user, sessionId))
+                    return this.json(res, 403, { error: 'Forbidden.' });
+            }
+            const mapJsonResponse = user.role === 'admin' ? undefined : (value) => {
+                // A single new id in a response to a request that carried none claims it.
+                if (requested.size === 0) {
+                    const responseIds = extractSessionIdsFromJson(value);
+                    if (responseIds.size === 1) {
+                        const [only] = responseIds;
+                        if (!this.auth.sessionOwners.explicit(only))
+                            this.auth.registerSessionOwner(only, user.id);
+                    }
+                }
+                return filterJsonForUser(value, (id) => this.auth.isSessionVisible({ id: user.id, role: user.role }, id));
+            };
+            proxyHttp(req, res, this.config.target, this.config.maxRequestBodyBytes, cookie, { requestBody, mapJsonResponse });
         }
-        catch {
-            this.json(res, 502, { error: 'DSH upstream authentication failed.' });
+        catch (error) {
+            const message = error instanceof Error ? error.message : '';
+            if (message.includes('exceeds configured limit'))
+                return this.json(res, 413, { error: message });
+            if (!res.headersSent)
+                this.json(res, 502, { error: 'DSH upstream authentication failed.' });
         }
     }
+    /** Read a request body with the same limit as the proxy, for inspection. */
+    async readBody(req) {
+        const limit = this.config.maxRequestBodyBytes;
+        let bytes = 0;
+        const chunks = [];
+        for await (const chunk of req) {
+            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            bytes += buffer.length;
+            if (bytes > limit)
+                throw new Error('Request body exceeds configured limit.');
+            chunks.push(buffer);
+        }
+        return chunks.length === 0 ? undefined : Buffer.concat(chunks);
+    }
     handleUpgrade(req, socket, head) {
-        if (new URL(req.url ?? '/', 'http://gateway.invalid').searchParams.has('token')) {
+        const url = new URL(req.url ?? '/', 'http://gateway.invalid');
+        if (url.searchParams.has('token')) {
             socket.destroy();
             return;
         }
@@ -391,6 +489,16 @@ export class RemoteGateway {
             return;
         }
         const session = this.auth.requireSession(req);
+        const user = this.auth.userById(session.userId);
+        // Ownership is decided at stream open time and fixed for that stream.
+        const handshaken = extractSessionIdsFromUrl(url);
+        for (const sessionId of handshaken) {
+            if (!this.auth.isSessionVisible(user, sessionId)) {
+                socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+                socket.destroy();
+                return;
+            }
+        }
         void this.privateCookie(session.id).then((cookie) => {
             if (socket.destroyed)
                 return;
@@ -402,7 +510,25 @@ export class RemoteGateway {
                 socket.destroy();
                 return;
             }
-            bridgeWebSocket(socket, head, req, this.config.target, cookie);
+            const authorizedAtOpen = new Set(handshaken);
+            bridgeWebSocket(socket, head, req, this.config.target, cookie, (data) => {
+                const text = Buffer.isBuffer(data) ? data.toString('utf8') : Array.isArray(data) ? Buffer.concat(data).toString('utf8') : String(data);
+                if (!text.trimStart().startsWith('{'))
+                    return true;
+                try {
+                    const parsed = JSON.parse(text);
+                    for (const sessionId of extractSessionIdsFromJson(parsed)) {
+                        if (authorizedAtOpen.has(sessionId))
+                            continue;
+                        if (!this.auth.isSessionVisible(user, sessionId))
+                            return false;
+                    }
+                }
+                catch {
+                    return true;
+                }
+                return true;
+            });
         }).catch(() => {
             if (!socket.destroyed) {
                 socket.write('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');

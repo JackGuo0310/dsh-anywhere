@@ -1,5 +1,5 @@
 import { z } from 'zod';
-export declare const CONFIG_VERSION: 1;
+export declare const CONFIG_VERSION: 2;
 export type TunnelKind = 'frp' | 'custom-command';
 /** Independent local listeners. They share one port number on different addresses. */
 export declare const listenerSchema: z.ZodObject<{
@@ -49,8 +49,30 @@ export declare const frpConfigSchema: z.ZodObject<{
     tlsEnabled?: boolean | undefined;
     startWithDsh?: boolean | undefined;
 }>;
+export declare const userConfigSchema: z.ZodObject<{
+    id: z.ZodString;
+    username: z.ZodString;
+    role: z.ZodDefault<z.ZodEnum<["admin", "user"]>>;
+    enabled: z.ZodDefault<z.ZodBoolean>;
+    createdAt: z.ZodString;
+    passwordSecretRef: z.ZodOptional<z.ZodString>;
+}, "strict", z.ZodTypeAny, {
+    username: string;
+    role: "user" | "admin";
+    enabled: boolean;
+    id: string;
+    createdAt: string;
+    passwordSecretRef?: string | undefined;
+}, {
+    username: string;
+    id: string;
+    createdAt: string;
+    role?: "user" | "admin" | undefined;
+    enabled?: boolean | undefined;
+    passwordSecretRef?: string | undefined;
+}>;
 export declare const configSchema: z.ZodObject<{
-    version: z.ZodDefault<z.ZodLiteral<1>>;
+    version: z.ZodDefault<z.ZodLiteral<2>>;
     enabled: z.ZodDefault<z.ZodBoolean>;
     listenPort: z.ZodDefault<z.ZodNumber>;
     listeners: z.ZodDefault<z.ZodObject<{
@@ -86,6 +108,28 @@ export declare const configSchema: z.ZodObject<{
     maxRequestBodyBytes: z.ZodDefault<z.ZodNumber>;
     adminConfigured: z.ZodDefault<z.ZodBoolean>;
     adminPasswordSecretRef: z.ZodOptional<z.ZodString>;
+    users: z.ZodDefault<z.ZodArray<z.ZodObject<{
+        id: z.ZodString;
+        username: z.ZodString;
+        role: z.ZodDefault<z.ZodEnum<["admin", "user"]>>;
+        enabled: z.ZodDefault<z.ZodBoolean>;
+        createdAt: z.ZodString;
+        passwordSecretRef: z.ZodOptional<z.ZodString>;
+    }, "strict", z.ZodTypeAny, {
+        username: string;
+        role: "user" | "admin";
+        enabled: boolean;
+        id: string;
+        createdAt: string;
+        passwordSecretRef?: string | undefined;
+    }, {
+        username: string;
+        id: string;
+        createdAt: string;
+        role?: "user" | "admin" | undefined;
+        enabled?: boolean | undefined;
+        passwordSecretRef?: string | undefined;
+    }>, "many">>;
     frp: z.ZodOptional<z.ZodObject<{
         executablePath: z.ZodOptional<z.ZodString>;
         serverAddress: z.ZodOptional<z.ZodString>;
@@ -138,6 +182,14 @@ export declare const configSchema: z.ZodObject<{
     enabled: boolean;
     tunnelEnabled: boolean;
     listenPort: number;
+    users: {
+        username: string;
+        role: "user" | "admin";
+        enabled: boolean;
+        id: string;
+        createdAt: string;
+        passwordSecretRef?: string | undefined;
+    }[];
     target: {
         host: string;
         port: number;
@@ -149,7 +201,7 @@ export declare const configSchema: z.ZodObject<{
         tailscale: boolean;
     };
     customCommandEnabled: boolean;
-    version: 1;
+    version: 2;
     adminConfigured: boolean;
     publicBaseUrl?: string | undefined;
     adminPasswordSecretRef?: string | undefined;
@@ -194,6 +246,14 @@ export declare const configSchema: z.ZodObject<{
         tlsEnabled?: boolean | undefined;
         startWithDsh?: boolean | undefined;
     } | undefined;
+    users?: {
+        username: string;
+        id: string;
+        createdAt: string;
+        role?: "user" | "admin" | undefined;
+        enabled?: boolean | undefined;
+        passwordSecretRef?: string | undefined;
+    }[] | undefined;
     target?: {
         host?: string | undefined;
         port?: number | undefined;
@@ -205,10 +265,11 @@ export declare const configSchema: z.ZodObject<{
         tailscale?: boolean | undefined;
     } | undefined;
     customCommandEnabled?: boolean | undefined;
-    version?: 1 | undefined;
+    version?: 2 | undefined;
     adminConfigured?: boolean | undefined;
 }>;
 export type RemoteAccessConfig = z.infer<typeof configSchema>;
+export type UserConfig = z.infer<typeof userConfigSchema>;
 export declare function isLoopbackHost(host: string): boolean;
 export declare function hasDirectListener(listeners: RemoteAccessConfig['listeners']): boolean;
 /** Tailscale hands out addresses from the 100.64.0.0/10 carrier-grade NAT range. */

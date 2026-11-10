@@ -2,14 +2,21 @@ import { createHash, randomBytes } from 'node:crypto';
 export class SessionStore {
     sessions = new Map();
     maxSessions = 1024;
-    create(ttlMinutes, authority, now = Date.now()) {
+    create(ttlMinutes, authority, userIdOrNow = 'admin', now = Date.now()) {
+        // Backward compatible: callers used to pass `now` as the third argument.
+        if (typeof userIdOrNow === 'number') {
+            now = userIdOrNow;
+            userIdOrNow = 'admin';
+        }
         this.clearExpired(now);
         while (this.sessions.size >= this.maxSessions)
             this.sessions.delete(this.sessions.keys().next().value);
-        const session = { id: randomBytes(32).toString('base64url'), csrfToken: randomBytes(24).toString('base64url'), expiresAt: now + ttlMinutes * 60_000, authority };
+        const session = { id: randomBytes(32).toString('base64url'), csrfToken: randomBytes(24).toString('base64url'), expiresAt: now + ttlMinutes * 60_000, authority, ...(userIdOrNow ? { userId: userIdOrNow } : {}) };
         this.sessions.set(this.hash(session.id), session);
-        return session;
+        return { ...session, userId: session.userId ?? 'admin' };
     }
+    list() { return [...this.sessions.values()]; }
+    listByUser(userId) { return this.list().filter((item) => (item.userId ?? 'admin') === userId); }
     get(id, authority, now = Date.now()) {
         const session = this.find(id, now);
         return session?.authority === authority ? session : undefined;
@@ -28,6 +35,15 @@ export class SessionStore {
     }
     revoke(id) { if (id)
         this.sessions.delete(this.hash(id)); }
+    revokeByUser(userId) {
+        const removed = [];
+        for (const [key, session] of this.sessions)
+            if ((session.userId ?? 'admin') === userId) {
+                removed.push(session.id);
+                this.sessions.delete(key);
+            }
+        return removed;
+    }
     revokeAll() { this.sessions.clear(); }
     count() { return this.sessions.size; }
     clearExpired(now = Date.now()) {
