@@ -281,6 +281,155 @@ test('WebSocket handshake rejects another user session id in the URL', async () 
   }
 })
 
+test('the session endpoint reports the signed-in user and subusers cannot reach admin RPCs', async () => {
+  const upstream = createServer((_req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}') })
+  const upstreamPort = await listen(upstream)
+  const probe = createServer()
+  const gatewayPort = await listen(probe)
+  await new Promise<void>((resolve) => probe.close(() => resolve()))
+  const gateway = new RemoteGateway(config(upstreamPort, gatewayPort), await hashPassword('correct horse battery staple'))
+  await gateway.start()
+  const base = `http://127.0.0.1:${gatewayPort}`
+  try {
+    await gateway.createUser({ username: 'alice', password: 'alice-password-1', role: 'user' })
+    const alice = await loginAs(base, 'alice', 'alice-password-1')
+    const session = await fetch(`${base}/_dsh_remote/session`, { headers: { cookie: alice.cookie } })
+    assert.equal(session.status, 200)
+    const body = await session.json() as { csrfToken: string, user: { username: string, role: string } }
+    assert.equal(body.user.username, 'alice')
+    assert.equal(body.user.role, 'user')
+    // The settings page hides these calls; the wire refuses them as well.
+    const adminRpc = await fetch(`${base}/api`, {
+      method: 'POST', headers: { cookie: alice.cookie, origin: base, 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'client-request', method: 'dshRemoteAccess/listUsers', payload: { args: {} } }),
+    })
+    assert.equal(adminRpc.status, 403)
+    const admin = await loginAs(base, 'admin', 'correct horse battery staple')
+    const allowed = await fetch(`${base}/api`, {
+      method: 'POST', headers: { cookie: admin.cookie, origin: base, 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'client-request', method: 'dshRemoteAccess/listUsers', payload: { args: {} } }),
+    })
+    assert.equal(allowed.status, 200)
+  } finally {
+    await gateway.stop()
+    await new Promise<void>((resolve) => upstream.close(() => resolve()))
+  }
+})
+
+test('the workspace feed hides projects the user cannot see and keeps its own empty project', async () => {
+  const workspaces = [
+    { workspaceId: 'ws-a', path: '/work/a', title: 'A', sessionIds: ['session-a'], createdAt: '', updatedAt: '' },
+    { workspaceId: 'ws-b', path: '/work/b', title: 'B', sessionIds: ['session-b'], createdAt: '', updatedAt: '' },
+    { workspaceId: 'ws-admin', path: '/work/admin', title: 'Admin', sessionIds: [], createdAt: '', updatedAt: '' },
+    { workspaceId: 'ws-new', path: '/work/new', title: 'New', sessionIds: [], createdAt: '', updatedAt: '' },
+  ]
+  const upstream = createServer()
+  const mux = new WebSocketServer({ server: upstream })
+  mux.on('connection', (socket) => {
+    socket.on('message', (raw) => {
+      const message = JSON.parse(raw.toString()) as { type: string, streamId: string, endpoint?: string }
+      if (message.type !== 'open' || message.endpoint !== 'workspace/follow') return
+      socket.send(JSON.stringify({
+        type: 'item', streamId: message.streamId,
+        value: { type: 'baseline', value: { items: workspaces, archivedSessionIds: ['session-b'], pinnedSessionIds: ['session-b'] } },
+      }))
+    })
+  })
+  const upstreamPort = await listen(upstream)
+  const probe = createServer()
+  const gatewayPort = await listen(probe)
+  await new Promise<void>((resolve) => probe.close(() => resolve()))
+  const gateway = new RemoteGateway(config(upstreamPort, gatewayPort), await hashPassword('correct horse battery staple'))
+  await gateway.start()
+  const base = `http://127.0.0.1:${gatewayPort}`
+  const openSocket = (url: string, headers: Record<string, string>): Promise<WebSocket> =>
+    new Promise((resolve, reject) => {
+      const socket = new WebSocket(url, { headers })
+      socket.once('open', () => resolve(socket))
+      socket.once('error', reject)
+    })
+  try {
+    await gateway.createUser({ username: 'alice', password: 'alice-password-1', role: 'user' })
+    const aliceId = gateway.listUsers().find((user) => user.username === 'alice')!.id
+    const bobId = gateway.listUsers().find((user) => user.username === 'admin')!.id
+    gateway.transferOwnership('session-a', aliceId)
+    gateway.transferOwnership('session-b', bobId)
+    gateway.transferWorkspaceOwnership('ws-new', aliceId)
+    const alice = await loginAs(base, 'alice', 'alice-password-1')
+    const socket = await openSocket(`ws://127.0.0.1:${gatewayPort}/api/remote.mux`, { cookie: alice.cookie, origin: base })
+    const frame = await new Promise<{ type: string, value: { type: string, value: { items: Array<{ workspaceId: string, sessionIds: string[] }>, archivedSessionIds: string[], pinnedSessionIds: string[] } } }>((resolve, reject) => {
+      socket.once('message', (raw) => resolve(JSON.parse(raw.toString())))
+      socket.once('error', reject)
+      socket.send(JSON.stringify({ type: 'open', streamId: 's1', endpoint: 'workspace/follow', payload: { args: {} } }))
+    })
+    socket.close()
+    assert.equal(frame.type, 'item')
+    assert.equal(frame.value.type, 'replace')
+    const items = frame.value.value.items
+    assert.deepEqual(items.map((item) => item.workspaceId).sort(), ['ws-a', 'ws-new'])
+    assert.deepEqual(items.find((item) => item.workspaceId === 'ws-a')?.sessionIds, ['session-a'])
+    assert.deepEqual(frame.value.value.archivedSessionIds, [])
+    assert.deepEqual(frame.value.value.pinnedSessionIds, [])
+  } finally {
+    await gateway.stop()
+    await new Promise<void>((resolve) => upstream.close(() => resolve()))
+  }
+})
+
+test('creating a workspace claims it for its creator and a shared path keeps one project', async () => {
+  const upstream = createServer((req, res) => {
+    if (req.url === '/api/workspace/create') {
+      let body = ''
+      req.on('data', (chunk: Buffer) => { body += chunk.toString() })
+      req.on('end', () => {
+        const path = (JSON.parse(body) as { path?: string }).path ?? ''
+        // DSH dedupes by path: the second creator reuses the registered workspace.
+        const created = path !== '/shared'
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ workspace: { workspaceId: created ? 'ws-fresh' : 'ws-shared', path, title: path, sessionIds: [], createdAt: '', updatedAt: '' }, created }))
+      })
+      return
+    }
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ items: [
+      { workspaceId: 'ws-fresh', path: '/fresh', title: 'fresh', sessionIds: [], createdAt: '', updatedAt: '' },
+      { workspaceId: 'ws-shared', path: '/shared', title: 'shared', sessionIds: [], createdAt: '', updatedAt: '' },
+    ] }))
+  })
+  const upstreamPort = await listen(upstream)
+  const probe = createServer()
+  const gatewayPort = await listen(probe)
+  await new Promise<void>((resolve) => probe.close(() => resolve()))
+  const gateway = new RemoteGateway(config(upstreamPort, gatewayPort), await hashPassword('correct horse battery staple'))
+  await gateway.start()
+  const base = `http://127.0.0.1:${gatewayPort}`
+  try {
+    await gateway.createUser({ username: 'alice', password: 'alice-password-1', role: 'user' })
+    await gateway.createUser({ username: 'bob', password: 'bob-password-1!!', role: 'user' })
+    const alice = await loginAs(base, 'alice', 'alice-password-1')
+    const bob = await loginAs(base, 'bob', 'bob-password-1!!')
+    const create = (cookie: string, path: string) => fetch(`${base}/api/workspace/create`, {
+      method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' }, body: JSON.stringify({ path }),
+    })
+    const aliceCreated = await create(alice.cookie, '/fresh')
+    assert.equal(aliceCreated.status, 200)
+    const bobShared = await create(bob.cookie, '/shared')
+    assert.equal(bobShared.status, 200)
+    const owners = gateway.listWorkspaceOwners()
+    assert.deepEqual(owners, [{ workspaceId: 'ws-fresh', ownerUserId: gateway.listUsers().find((user) => user.username === 'alice')!.id }])
+    // Alice sees her own project; the empty project registered by someone else stays hidden.
+    const list = await fetch(`${base}/api/workspace/list`, { headers: { cookie: alice.cookie } })
+    const body = await list.json() as { items: Array<{ workspaceId: string }> }
+    assert.deepEqual(body.items.map((item) => item.workspaceId), ['ws-fresh'])
+    // Bob's shared path reuses the existing registration, so no second owner appears.
+    const bobList = await fetch(`${base}/api/workspace/list`, { headers: { cookie: bob.cookie } })
+    assert.deepEqual(((await bobList.json()) as { items: unknown[] }).items, [])
+  } finally {
+    await gateway.stop()
+    await new Promise<void>((resolve) => upstream.close(() => resolve()))
+  }
+})
+
 test('extractSessionIdsFromJson covers envelope and address forms', () => {
   assert.deepEqual([...extractSessionIdsFromJson({ type: 'client-request', method: 'session/history', payload: { args: { request: { sessionId: 's-1' } } } })], ['s-1'])
   assert.deepEqual([...extractSessionIdsFromJson({ address: { kind: 'session', sessionId: 's-2' } })], ['s-2'])

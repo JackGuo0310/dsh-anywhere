@@ -193,7 +193,10 @@ test('private Connection exchange authenticates upstream without exposing its co
     assert.equal((await fetch(`${base}/app`, { headers: { cookie } })).status, 200)
     assert.equal(exchanges, 1)
     assert.equal((await fetch(`${base}/_dsh_remote/session`, { headers: { cookie } })).status, 200)
-    assert.deepEqual(await (await fetch(`${base}/_dsh_remote/session`, { headers: { cookie } })).json(), { csrfToken })
+    assert.deepEqual(await (await fetch(`${base}/_dsh_remote/session`, { headers: { cookie } })).json(), {
+      csrfToken,
+      user: { id: 'admin', username: 'admin', role: 'admin' },
+    })
     assert.equal((await fetch(`${base}/?token=private-launch-token`, { headers: { cookie } })).status, 400)
     const logout = await fetch(`${base}/_dsh_remote/logout`, { method: 'POST', headers: { cookie, origin: base, 'x-csrf-token': csrfToken } })
     assert.equal(logout.status, 204)
