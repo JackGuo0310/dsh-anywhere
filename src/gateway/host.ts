@@ -1,6 +1,7 @@
 import type { RemoteAccessConfig } from '../config.js'
 import { RemoteGateway } from './remote-gateway.js'
 import type { UserRecord } from '../security/users.js'
+import type { WorkspaceGrant } from './remote-gateway.js'
 
 /**
  * Saving settings makes the Loader dispose and re-apply this plugin. Without a host that
@@ -38,15 +39,15 @@ function cancelPendingShutdown(): void {
 
 export function hostedGateway(): RemoteGateway | undefined { return hosted?.gateway }
 
-export async function reconcileGateway(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: () => string, users?: UserRecord[]): Promise<RemoteGateway> {
+export async function reconcileGateway(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: () => string, users?: UserRecord[], grants?: WorkspaceGrant[]): Promise<RemoteGateway> {
   // A re-apply cancels any teardown the disposal that preceded it had scheduled.
   cancelPendingShutdown()
   if (hosted) {
     hosted.reconciledAt = Date.now()
-    await hosted.gateway.reconfigure(config, passwordHash, authenticatedUrl, users)
+    await hosted.gateway.reconfigure(config, passwordHash, authenticatedUrl, users, grants)
     return hosted.gateway
   }
-  const gateway = new RemoteGateway(config, passwordHash, authenticatedUrl, users)
+  const gateway = new RemoteGateway(config, passwordHash, authenticatedUrl, users, grants)
   await gateway.start()
   hosted = { gateway, reconciledAt: Date.now() }
   return gateway

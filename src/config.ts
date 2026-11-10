@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { listLanAddresses } from './network/addresses.js'
 import { assertUserListValid } from './security/users.js'
 
-export const CONFIG_VERSION = 2 as const
+export const CONFIG_VERSION = 3 as const
 export type TunnelKind = 'frp' | 'custom-command'
 
 const hostSchema = z.string().min(1).refine((value) => {
@@ -48,6 +48,13 @@ export const userConfigSchema = z.object({
   passwordSecretRef: z.string().regex(/^[A-Z_][A-Z0-9_]*$/).optional()
 }).strict()
 
+export const workspaceGrantSchema = z.object({
+  workspaceId: z.string().min(1).max(200),
+  userId: z.string().min(1).max(128),
+  /** Sessions inside the workspace shared with that user; empty = project only. */
+  sessionIds: z.array(z.string().min(1).max(200)).max(5_000).default([])
+}).strict()
+
 export const configSchema = z.object({
   version: z.literal(CONFIG_VERSION).default(CONFIG_VERSION),
   enabled: z.boolean().default(false),
@@ -66,6 +73,8 @@ export const configSchema = z.object({
   adminConfigured: z.boolean().default(false),
   adminPasswordSecretRef: z.string().regex(/^[A-Z_][A-Z0-9_]*$/).optional(),
   users: z.array(userConfigSchema).max(1_000).default([]),
+  /** Administrator assignments of a project (and some of its sessions) to users. */
+  workspaceGrants: z.array(workspaceGrantSchema).max(5_000).default([]),
   frp: frpConfigSchema.optional(),
   customCommandEnabled: z.boolean().default(false),
   customCommand: z.object({ command: z.string().min(1), args: z.array(z.string()) }).optional()
@@ -73,6 +82,7 @@ export const configSchema = z.object({
 
 export type RemoteAccessConfig = z.infer<typeof configSchema>
 export type UserConfig = z.infer<typeof userConfigSchema>
+export type WorkspaceGrantConfig = z.infer<typeof workspaceGrantSchema>
 
 export function isLoopbackHost(host: string): boolean {
   const normal = host.toLowerCase()
@@ -115,6 +125,14 @@ export function assertSafeConfig(value: unknown): RemoteAccessConfig {
     throw new Error('DSH upstream target must use the local HTTP listener.')
   }
   if (config.users.length > 0) assertUserListValid(config.users)
+  const knownUsers = new Set(config.users.map((user) => user.id))
+  const seenGrants = new Set<string>()
+  for (const grant of config.workspaceGrants) {
+    if (!knownUsers.has(grant.userId)) throw new Error('Workspace assignment references an unknown user.')
+    const key = `${grant.workspaceId}\u0000${grant.userId}`
+    if (seenGrants.has(key)) throw new Error('Duplicate workspace assignment.')
+    seenGrants.add(key)
+  }
   if (config.enabled && config.users.length > 0 && !config.users.some((user) => user.role === 'admin' && user.enabled)) {
     throw new Error('Enabled gateway requires an enabled administrator user.')
   }

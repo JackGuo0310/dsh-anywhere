@@ -5,6 +5,10 @@ import { URL } from 'node:url'
 import { resolveBindAddresses, type RemoteAccessConfig } from '../config.js'
 import { AuthService, normalizeAuthority } from '../security/auth.js'
 import type { UserMeta, UserRecord } from '../security/users.js'
+import type { WorkspaceGrantConfig } from '../config.js'
+
+/** One administrator assignment of a project (and a session subset) to a user. */
+export type WorkspaceGrant = WorkspaceGrantConfig
 import { MuxFilter, extractRequestSessionIds, extractSessionIdsFromJson, extractSessionIdsFromUrl, filterJsonForUser, tryParseJsonBody, type WorkspaceLike } from './session-access.js'
 import { effectiveAuthority, hostAllowed, originAllowed, proxyWriteAllowed, websocketOriginAllowed } from '../security/request-policy.js'
 import { loginPage } from './login-page.js'
@@ -70,6 +74,14 @@ function mentionsRemoteNamespace(value: unknown, depth = 0): boolean {
     : mentionsRemoteNamespace(child, depth + 1))
 }
 
+/** Build a DSH Remote error envelope so the browser shows a readable reason. */
+function rpcErrorEnvelope(body: unknown, code: string, message: string): Record<string, unknown> {
+  const rpcId = body && typeof body === 'object' && !Array.isArray(body) && typeof (body as Record<string, unknown>).rpcId === 'string'
+    ? (body as Record<string, unknown>).rpcId as string
+    : 'unknown'
+  return { type: 'server-response', rpcId, result: { ok: false, error: { code, message, details: {} } } }
+}
+
 /** The workspace id of a `workspace/create` response, whatever its `created` flag. */
 function workspaceIdOf(value: unknown): string | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
@@ -103,13 +115,14 @@ export class RemoteGateway {
   private readonly sessionGenerations = new Map<string, number>()
   private authEpoch = 0
 
-  constructor(private config: RemoteAccessConfig, passwordHash?: string, private authenticatedUrl?: () => string, users?: UserRecord[]) {
+  constructor(private config: RemoteAccessConfig, passwordHash?: string, private authenticatedUrl?: () => string, users?: UserRecord[], grants: WorkspaceGrant[] = []) {
     this.auth = new AuthService({
       passwordHash: users && users.length > 0 ? undefined : passwordHash,
       users: users && users.length > 0 ? users : undefined,
       sessionTtlMinutes: config.sessionTtlMinutes,
       trustedProxies: config.trustedProxyCidrs
     })
+    this.auth.syncWorkspaceGrants(grants)
   }
 
   async start(): Promise<void> {
@@ -127,7 +140,7 @@ export class RemoteGateway {
    * their live sockets stay up; only added addresses bind and only removed ones close. Sessions
    * survive, so saving settings does not log every browser out.
    */
-  async reconfigure(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: () => string, users?: UserRecord[]): Promise<void> {
+  async reconfigure(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: () => string, users?: UserRecord[], grants?: WorkspaceGrant[]): Promise<void> {
     const previous = this.config
     this.config = config
     this.authenticatedUrl = authenticatedUrl ?? this.authenticatedUrl
@@ -249,6 +262,9 @@ export class RemoteGateway {
   listWorkspaceOwners(): Array<{ workspaceId: string, ownerUserId: string }> { return this.auth.listWorkspaceOwners() }
   transferOwnership(sessionId: string, toUserId: string): void { this.auth.transferOwnership(sessionId, toUserId) }
   transferWorkspaceOwnership(workspaceId: string, toUserId: string): void { this.auth.transferWorkspaceOwnership(workspaceId, toUserId) }
+  listWorkspaceGrants(): Array<{ workspaceId: string, userId: string, sessionIds: string[] }> { return this.auth.listWorkspaceGrants() }
+  assignWorkspace(workspaceId: string, userIds: readonly string[], sessionIds: readonly string[]): void { this.auth.assignWorkspace(workspaceId, userIds, sessionIds) }
+  revokeWorkspace(workspaceId: string, userId?: string): void { this.auth.revokeWorkspace(workspaceId, userId) }
   isSessionVisible(user: { id: string, role: 'admin' | 'user' }, sessionId: string): boolean { return this.auth.isSessionVisible(user, sessionId) }
   /** Revoke one user's gateway sessions (every entry) and drop their upstream cookies. */
   revokeUserSessions(userId: string): void {
@@ -440,14 +456,16 @@ export class RemoteGateway {
             if (!this.auth.sessionOwners.explicit(only)) this.auth.registerSessionOwner(only, user.id)
           }
         }
-        // A workspace the user just created belongs to the user; reusing a path
-        // that is already registered (`created: false`) keeps the original owner
-        // but still grants the adopting user a view of that shared project.
+        // A newly created workspace belongs to its creator. Reusing a path that
+        // is already registered (`created: false`) is only allowed when the
+        // administrator assigned that project to this user; otherwise the user
+        // is told to ask for an assignment instead of silently sharing it.
         if (endpoint === 'workspace/create') {
           const workspaceId = workspaceIdOf(value)
-          if (workspaceId) {
-            this.auth.grantWorkspaceView(workspaceId, user.id)
-            if (workspaceCreatedOf(value)) this.auth.registerWorkspaceOwner(workspaceId, user.id)
+          if (workspaceId && workspaceCreatedOf(value)) this.auth.registerWorkspaceOwner(workspaceId, user.id)
+          if (workspaceId && !workspaceCreatedOf(value) && !this.auth.isWorkspaceVisible({ id: user.id, role: user.role }, workspaceId)) {
+            return rpcErrorEnvelope(parsedBody, 'workspace/not-assigned',
+              '该项目已存在且尚未分配给你，请联系管理员在「远程访问网关 → 项目分配」中把该项目分配给你。')
           }
         }
         if (endpoint === 'workspace/delete' && isDeleted(value)) {
