@@ -19,10 +19,10 @@ async function listen(server: ReturnType<typeof createServer>): Promise<number> 
 
 function config(targetPort: number, listenPort: number): RemoteAccessConfig {
   return {
-    version: 2, enabled: true, listenPort, listeners: { local: true, lan: false, tailscale: false }, tunnelEnabled: false,
+    version: 3, enabled: true, listenPort, listeners: { local: true, lan: false, tailscale: false }, tunnelEnabled: false,
     target: { host: '127.0.0.1', port: targetPort, protocol: 'http' }, publicBaseUrl: undefined,
     trustedProxyCidrs: [], sessionTtlMinutes: 60, maxRequestBodyBytes: 1_024_000,
-    adminConfigured: true, adminPasswordSecretRef: 'DSH_REMOTE_ADMIN_HASH', users: [], frp: undefined,
+    adminConfigured: true, adminPasswordSecretRef: 'DSH_REMOTE_ADMIN_HASH', users: [], workspaceGrants: [], frp: undefined,
     customCommandEnabled: false, customCommand: undefined,
   }
 }
@@ -41,7 +41,7 @@ async function loginAs(base: string, username: string, password: string): Promis
 
 test('v1 single-admin config migrates to a local admin user; old password still logs in', () => {
   const migrated = assertSafeConfig({ version: 1, adminPasswordSecretRef: 'DSH_REMOTE_ADMIN_HASH', enabled: false })
-  assert.equal(migrated.version, 2)
+  assert.equal(migrated.version, 3)
   assert.equal(migrated.users.length, 1)
   assert.deepEqual(migrated.users[0], { id: 'admin', username: 'admin', role: 'admin', enabled: true, createdAt: '1970-01-01T00:00:00.000Z', passwordSecretRef: 'DSH_REMOTE_ADMIN_HASH' })
   // Idempotent: migrating twice keeps the same user entry.
@@ -377,24 +377,29 @@ test('the workspace feed hides projects the user cannot see and keeps its own em
   }
 })
 
-test('creating a workspace claims it for its creator and a shared path keeps one project', async () => {
+test('an existing project must be assigned before a subuser can open it', async () => {
   const upstream = createServer((req, res) => {
     if (req.url === '/api/workspace/create') {
       let body = ''
       req.on('data', (chunk: Buffer) => { body += chunk.toString() })
       req.on('end', () => {
         const path = (JSON.parse(body) as { path?: string }).path ?? ''
-        // DSH dedupes by path: the second creator reuses the registered workspace.
+        // DSH dedupes by path: a second creator reuses the registered workspace.
         const created = path !== '/shared'
         res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ workspace: { workspaceId: created ? 'ws-fresh' : 'ws-shared', path, title: path, sessionIds: [], createdAt: '', updatedAt: '' }, created }))
+        res.end(JSON.stringify({ workspace: { workspaceId: created ? 'ws-fresh' : 'ws-shared', path, title: path, sessionIds: created ? [] : ['s-shared-1'], createdAt: '', updatedAt: '' }, created }))
       })
+      return
+    }
+    if (req.url === '/api/session.history') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end('{"ok":true}')
       return
     }
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ items: [
       { workspaceId: 'ws-fresh', path: '/fresh', title: 'fresh', sessionIds: [], createdAt: '', updatedAt: '' },
-      { workspaceId: 'ws-shared', path: '/shared', title: 'shared', sessionIds: [], createdAt: '', updatedAt: '' },
+      { workspaceId: 'ws-shared', path: '/shared', title: 'shared', sessionIds: ['s-shared-1'], createdAt: '', updatedAt: '' },
     ] }))
   })
   const upstreamPort = await listen(upstream)
@@ -409,23 +414,43 @@ test('creating a workspace claims it for its creator and a shared path keeps one
     await gateway.createUser({ username: 'bob', password: 'bob-password-1!!', role: 'user' })
     const alice = await loginAs(base, 'alice', 'alice-password-1')
     const bob = await loginAs(base, 'bob', 'bob-password-1!!')
+    const aliceId = gateway.listUsers().find((user) => user.username === 'alice')!.id
+    const bobId = gateway.listUsers().find((user) => user.username === 'bob')!.id
     const create = (cookie: string, path: string) => fetch(`${base}/api/workspace/create`, {
       method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' }, body: JSON.stringify({ path }),
     })
     const aliceCreated = await create(alice.cookie, '/fresh')
     assert.equal(aliceCreated.status, 200)
-    const bobShared = await create(bob.cookie, '/shared')
-    assert.equal(bobShared.status, 200)
-    const owners = gateway.listWorkspaceOwners()
-    assert.deepEqual(owners, [{ workspaceId: 'ws-fresh', ownerUserId: gateway.listUsers().find((user) => user.username === 'alice')!.id }])
-    // Alice sees her own project; the empty project registered by someone else stays hidden.
-    const list = await fetch(`${base}/api/workspace/list`, { headers: { cookie: alice.cookie } })
-    const body = await list.json() as { items: Array<{ workspaceId: string }> }
-    assert.deepEqual(body.items.map((item) => item.workspaceId), ['ws-fresh'])
-    // Bob's shared path reuses the existing registration, so no second owner appears,
-    // but adopting that path grants Bob a view of the shared project.
+    assert.deepEqual(gateway.listWorkspaceOwners(), [{ workspaceId: 'ws-fresh', ownerUserId: aliceId }])
+
+    // Bob cannot adopt a project the administrator already registered.
+    const bobDenied = await create(bob.cookie, '/shared')
+    assert.equal(bobDenied.status, 200)
+    const deniedBody = await bobDenied.json() as { result: { ok: boolean, error: { code: string, message: string } } }
+    assert.equal(deniedBody.result.ok, false)
+    assert.equal(deniedBody.result.error.code, 'workspace/not-assigned')
+    assert.match(deniedBody.result.error.message, /项目分配/)
     const bobList = await fetch(`${base}/api/workspace/list`, { headers: { cookie: bob.cookie } })
-    assert.deepEqual(((await bobList.json()) as { items: Array<{ workspaceId: string }> }).items.map((item) => item.workspaceId), ['ws-shared'])
+    assert.deepEqual(((await bobList.json()) as { items: unknown[] }).items, [])
+    // The shared session is invisible before the assignment too.
+    assert.equal((await fetch(`${base}/api/session.history?sessionId=s-shared-1`, { headers: { cookie: bob.cookie } })).status, 403)
+
+    // Assigning the project together with its session fixes both.
+    gateway.assignWorkspace('ws-shared', [bobId], ['s-shared-1'])
+    const bobOpened = await create(bob.cookie, '/shared')
+    assert.equal(bobOpened.status, 200)
+    assert.equal((await bobOpened.json() as { created: boolean }).created, false)
+    const bobListAfter = await fetch(`${base}/api/workspace/list`, { headers: { cookie: bob.cookie } })
+    const bobItems = (await bobListAfter.json() as { items: Array<{ workspaceId: string, sessionIds: string[] }> }).items
+    assert.deepEqual(bobItems.map((item) => item.workspaceId), ['ws-shared'])
+    assert.deepEqual(bobItems[0].sessionIds, ['s-shared-1'])
+    assert.equal((await fetch(`${base}/api/session.history?sessionId=s-shared-1`, { headers: { cookie: bob.cookie } })).status, 200)
+    // Alice still cannot see a project she neither owns nor was assigned.
+    const aliceList = await fetch(`${base}/api/workspace/list`, { headers: { cookie: alice.cookie } })
+    assert.deepEqual(((await aliceList.json()) as { items: Array<{ workspaceId: string }> }).items.map((item) => item.workspaceId), ['ws-fresh'])
+    // Revoking the assignment hides the project and its session again.
+    gateway.revokeWorkspace('ws-shared', bobId)
+    assert.equal((await fetch(`${base}/api/session.history?sessionId=s-shared-1`, { headers: { cookie: bob.cookie } })).status, 403)
   } finally {
     await gateway.stop()
     await new Promise<void>((resolve) => upstream.close(() => resolve()))
@@ -531,6 +556,14 @@ test('host RPC: user CRUD and ownership transfer never expose hashes', async () 
     const renamed = await service.renameUser({ userId: aliceId, username: 'alice2' }) as { user: { username: string } }
     assert.equal(renamed.user.username, 'alice2')
     assert.ok((await loginAs(base, 'alice2', 'alice-new-password')).cookie)
+    // Project assignment always carries its session subset and is persisted.
+    const beforeAssign = await service.listWorkspaceGrants() as { grants: unknown[] }
+    assert.deepEqual(beforeAssign.grants, [])
+    await service.assignWorkspace({ workspaceId: 'ws-1', userIds: [aliceId], sessionIds: ['s-1', 's-2'] })
+    const assigned = await service.listWorkspaceGrants() as { grants: Array<{ workspaceId: string, userId: string, sessionIds: string[] }> }
+    assert.deepEqual(assigned.grants, [{ workspaceId: 'ws-1', userId: aliceId, sessionIds: ['s-1', 's-2'] }])
+    await service.revokeWorkspace({ workspaceId: 'ws-1', userId: aliceId })
+    assert.deepEqual((await service.listWorkspaceGrants() as { grants: unknown[] }).grants, [])
     await service.deleteUser({ userId: aliceId })
     const afterDelete = await service.listSessionOwners() as { owners: { sessionId: string, ownerUserId: string }[] }
     assert.deepEqual(afterDelete.owners, [{ sessionId: 'doc-9', ownerUserId: adminId }])

@@ -70,6 +70,14 @@ test('legacy listenHost and mode settings migrate to listeners and a tunnel swit
   assert.equal(tunnel.listeners.local, true)
 })
 
+test('v2 configurations migrate to v3 with an empty assignment list', () => {
+  const migrated = assertSafeConfig({ version: 2, adminPasswordSecretRef: 'DSH_REMOTE_HASH', users: [{ id: 'admin', username: 'admin', role: 'admin', enabled: true, createdAt: '2026-01-01T00:00:00.000Z' }] })
+  assert.equal(migrated.version, 3)
+  assert.deepEqual(migrated.workspaceGrants, [])
+  // A grant that names an unknown user is refused instead of persisted.
+  assert.throws(() => assertSafeConfig({ workspaceGrants: [{ workspaceId: 'ws-1', userId: 'ghost', sessionIds: [] }] }), /unknown user/i)
+})
+
 test('safe loopback configuration has secure defaults', () => {
   const config = assertSafeConfig({})
   assert.deepEqual(config.listeners, { local: true, lan: false, tailscale: false })

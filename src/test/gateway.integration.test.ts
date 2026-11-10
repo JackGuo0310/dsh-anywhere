@@ -17,10 +17,10 @@ async function listen(server: ReturnType<typeof createServer>): Promise<number> 
 
 function config(targetPort: number, listenPort: number): RemoteAccessConfig {
   return {
-    version: 2, enabled: true, listenPort, listeners: { local: true, lan: false, tailscale: false }, tunnelEnabled: false,
+    version: 3, enabled: true, listenPort, listeners: { local: true, lan: false, tailscale: false }, tunnelEnabled: false,
     target: { host: '127.0.0.1', port: targetPort, protocol: 'http' }, publicBaseUrl: undefined,
     trustedProxyCidrs: [], sessionTtlMinutes: 60, maxRequestBodyBytes: 1_024_000,
-    adminConfigured: true, adminPasswordSecretRef: 'DSH_REMOTE_ADMIN_HASH', users: [], frp: undefined,
+    adminConfigured: true, adminPasswordSecretRef: 'DSH_REMOTE_ADMIN_HASH', users: [], workspaceGrants: [], frp: undefined,
     customCommandEnabled: false, customCommand: undefined,
   }
 }
