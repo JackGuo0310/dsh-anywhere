@@ -15,7 +15,7 @@
 - **Tailscale**：监听 `100.64.0.0/10` 段内的 Tailscale 地址；本插件不管理 Tailscale 登录、ACL 或 DNS。
 - **公网隧道（域名 + FRP）**：`frpc` 作为受管子进程启动，把部署者控制的 HTTPS 域名转发到本机的**网关**监听（不是 DSH 原始端口）。FRP 服务端、TLS、DNS 与防火墙由部署者控制。
 
-每种访问方式是一个**独立入口**：会话按入口隔离，从一个入口登录不会自动登录另一个入口；只有公网 HTTPS 入口的 cookie 带 `Secure`。所有入口共用同一套管理员密码与登录限速。
+每种访问方式是一个**独立入口**：会话按入口隔离，从一个入口登录不会自动登录另一个入口；只有公网 HTTPS 入口的 cookie 带 `Secure`。所有入口共用同一套账号与登录限速。
 
 - **扩展点**：`TunnelProvider` 接口允许实现 Cloudflare Tunnel 或其他受控命令适配器。
 
@@ -31,9 +31,19 @@
 
 详细模型见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
+## 账号与会话归属
+
+`v0.3.0` 起网关不再只有「单一管理员密码」，而是**多用户一次登录**：全站只有一个登录页，一次登录即可用页面、API、文件、SSE 与 WebSocket，不会有第二道门。
+
+- **管理员与子用户**：首次使用先在设置页设置唯一的管理员密码（生成 `admin` 账号）。之后管理员可在设置页的「用户」区块建/改密/启用/禁用/删除任意用户（用户名 1–64 字符、密码至少 10 字符、密码只存 scrypt 哈希经 DSH credential 保存，不写普通配置）。普通用户只能用自己的账号登录，不能建用户、不能改他人密码、不能看到管理面。
+- **会话归属（默认创建者所有）**：DSH 里每个会话默认属于创建它的用户。普通用户只见自己的会话；管理员见全部。工作区只是会话的容器、跟着会话走，没有单独的工作区白名单。归属判定在网关代理层按 JSON body/path 提取 `sessionId` 做，普通用户拿着他人 `sessionId` 直接调接口返回 403，列表中别人的会话和只含他人会话的工作区会被过滤掉，不靠前端隐藏。
+- **撤销与转移**：登出、改密、禁用/删除用户会立即撤销该用户的网关会话（含长连接）；`revokeAllSessions` 保留给管理员一键全踢。管理员可以在「会话归属」区把某个会话转给某用户或转回管理员；删除用户时，其会话自动转给管理员，不留孤儿。
+- **已建会话**：升级前创建、或网关没见过归属的会话默认归管理员所有（黑户不泄露、普通用户看不到）。同一用户在不同入口都要重新登录一次，但不用改密码；不同入口的登录态继续隔离。
+- **局域网明文限制**：普通 LAN HTTP 与 Tailscale HTTP 会明文传输凭据和 Cookie，仅可信网络可用；公网必须走 HTTPS 域名。
+
 ## 管理员密码
 
-首次使用可在设置页直接设置管理员密码；之后修改密码必须输入当前密码。初始密码和新密码均至少 10 个字符，并以 scrypt 哈希保存到 `adminPasswordSecretRef` 指向的 DSH credential。改密成功后会立即撤销全部远程会话；原始密码不会写入配置、状态或日志。
+首次使用可在设置页直接设置管理员密码；之后修改密码必须输入当前密码。初始密码和新密码均至少 10 个字符，并以 scrypt 哈希保存到 `adminPasswordSecretRef` 指向的 DSH credential。改密成功后会撤销该管理员的网关会话；子用户密码同理经各自 `DSH_REMOTE_USER_<ID>_HASH` credential 保存。原始密码不会写入配置、状态或日志，新 RPC 永不返回密码、哈希、token 或 credential 引用明文。
 
 ## 界面配置
 
@@ -41,7 +51,7 @@
 
 ## 版本兼容性
 
-当前 `v0.2.10` 面向 DeepSeek Harness `0.2.1-alpha.x` 运行时，只声明最低 peer 版本：
+当前 `v0.3.0` 面向 DeepSeek Harness `0.2.1-alpha.x` 运行时，只声明最低 peer 版本：
 
 - `@deepseek-ai/cordis`：`^4.0.5-alpha.2`
 - `@deepseek-ai/dsh-credentials`：`^0.2.1-alpha.4`
@@ -51,17 +61,17 @@
 
 ## 安装（Git tag）
 
-`v0.2.10` 尚未发布到 npm。可在目标机器使用 Git tag 安装：
+`v0.3.0` 尚未发布到 npm。可在目标机器使用 Git tag 安装：
 
 ```powershell
 # dsh 会将 bundle 安装到指定 profile；按你的实际 profile 名替换 web。
-dsh plugin --profile web add https://github.com/JackGuo0310/dsh-anywhere.git#v0.2.10
+dsh plugin --profile web add https://github.com/JackGuo0310/dsh-anywhere.git#v0.3.0
 ```
 
 也可先克隆该 tag 并从本地目录安装：
 
 ```powershell
-git clone --branch v0.2.10 --depth 1 https://github.com/JackGuo0310/dsh-anywhere.git
+git clone --branch v0.3.0 --depth 1 https://github.com/JackGuo0310/dsh-anywhere.git
 dsh plugin --profile web add .\dsh-anywhere
 ```
 
@@ -95,7 +105,7 @@ npm test
 
 设置页的版本徽标由 `scripts/generate-locale.mjs` 从 `package.json` 生成到 `src/version.generated.ts`；改版本号后必须重新 `npm run build`，徽标才会跟着更新（`src/locale.generated.ts` 同理）。
 
-测试覆盖配置拒绝规则（含旧模式迁移）、密码哈希、会话、限速、日志脱敏、FRP 配置、Tailscale 解析、IPv6 URL、登录页面/图标、私下上游认证交换与撤销竞态、原生 RPC 同源写请求、CSRF 登出、上游重定向包含、HTTP 代理、认证 WebSocket 代理以及保存后网关在新端口重挂载。
+测试覆盖配置拒绝规则（含旧模式迁移与 v1→v2 用户迁移）、密码哈希、会话、限速、日志脱敏、FRP 配置、Tailscale 解析、IPv6 URL、登录页面/图标、私下上游认证交换与撤销竞态、原生 RPC 同源写请求、CSRF 登出、上游重定向包含、HTTP 代理、认证 WebSocket 代理、保存后网关在新端口重挂载，以及多用户登录、会话归属拦截（HTTP/WS direct 403 + 列表过滤）、会话转移、禁用/删除级联撤销、Host RPC 不泄密。
 
 ## 平台验证
 
@@ -107,6 +117,7 @@ npm test
 - `v0.2.8` 修掉设置页版本徽标长期停在 `v0.2.6` 的问题：它此前是 `src/client-module.ts` 里手写的常量，bump 版本号不会自动跟随。改为构建时从 `package.json` 生成 `src/version.generated.ts`，与 `src/locale.generated.ts` 一并入库；`npm run check`、`npm run build` 与 52/52 测试通过。
 - `v0.2.9` 把 peer 依赖从精确钉死（`~4.0.5-alpha.1` / `0.2.1-alpha.1`）放宽为最低版本声明（`^4.0.5-alpha.2` / `^0.2.1-alpha.4`），使插件不再随每个 alpha 重新发版。配合 DSH `0.2.1-alpha.4` 验证 `npm run build` 与 52/52 测试通过。
 - `v0.2.10` 修复「随 DSH 启动隧道」只在插件启动时读取、保存时却不生效的问题：勾选后如果 DSH 已在运行，保存只写入 `cordis.patch.yml`，托管 `frpc` 不会启动，公网随即返回 `frps` 默认 404（服务端没有该域名的代理）。现在保存时若配置要求隧道自启，就在保存过程中直接拉起子进程；同时把隧道纳入与网关相同的宿主单例，配置保存引起的重新挂载改为复用同一个子进程，不再反复杀灭/重生 `frpc`。新增一条覆盖「保存即启动」与「重挂载复用同一 pid」的测试，53/53 通过。
+- `v0.3.0` 把网关从单一管理员密码升级为多用户：配置版本 `CONFIG_VERSION 1→2`，新增 `users[]`（元数据进配置、每个口令的 scrypt 哈希经各自 credential 保存）；旧单管理员密码在升级时平移为本地 `admin` 用户（幂等、无损，`v0.1.x→listeners/tunnelEnabled` 分支保留）；网关会话绑定 `userId`，代理层按 JSON body/path 提取 `sessionId` 做一次归属判定（管理员全过、未知会话先归管理员），列表/工作区响应按归属过滤，禁用/删用户级联撤销会话、删用户把会话转给管理员；一次登录覆盖页面/API/SSE/WS。面向 `@deepseek-ai/cordis ^4.0.5-alpha.2` / `dsh-credentials ^0.2.1-alpha.4` / `dsh-typert-protocol ^0.2.1-alpha.4`，旧单管理员配置自动迁移为本地 `admin` 用户（老口令仍可登录）。`npm run check`、`npm run build` 与 62/62 测试通过；真实多入口/FRP 验收仍需按上文步骤在 `web` profile 复测。
 
 ## 已知限制
 
