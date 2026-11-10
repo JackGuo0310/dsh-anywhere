@@ -137,7 +137,14 @@ export function proxyHttp(req: IncomingMessage, res: ServerResponse, target: Rem
   req.pipe(upstream)
 }
 
-export function bridgeWebSocket(socket: Duplex, head: Buffer, req: IncomingMessage, target: RemoteAccessConfig['target'], upstreamCookie?: string, onClientMessage?: (data: WebSocket.RawData) => boolean): void {
+export interface WebSocketBridgeOptions {
+  /** Inspect one client frame; false closes the socket (ownership violation). */
+  onClientMessage?: (data: WebSocket.RawData) => boolean
+  /** Rewrite one Host frame; null drops it, undefined keeps it unchanged. */
+  onUpstreamMessage?: (data: WebSocket.RawData) => WebSocket.RawData | string | null | undefined
+}
+
+export function bridgeWebSocket(socket: Duplex, head: Buffer, req: IncomingMessage, target: RemoteAccessConfig['target'], upstreamCookie?: string, options: WebSocketBridgeOptions = {}): void {
   const upstreamUrl = `${target.protocol === 'https' ? 'wss' : 'ws'}://${target.host}:${target.port}${req.url ?? '/'}`
   const protocols = typeof req.headers['sec-websocket-protocol'] === 'string' ? req.headers['sec-websocket-protocol'].split(',').map((item) => item.trim()) : undefined
   const server = new WebSocketServer({ noServer: true, clientTracking: false, perMessageDeflate: false, maxPayload: 1024 * 1024 })
@@ -156,8 +163,8 @@ export function bridgeWebSocket(socket: Duplex, head: Buffer, req: IncomingMessa
     }, 15_000)
     connectTimeout.unref()
     client.on('message', (data, isBinary) => {
-      if (onClientMessage) {
-        try { if (!onClientMessage(data as WebSocket.RawData)) { client.close(1008, 'Not authorized for this session.'); closeUpstream(); return } } catch { client.close(1008, 'Not authorized for this session.'); closeUpstream(); return }
+      if (options.onClientMessage) {
+        try { if (!options.onClientMessage(data as WebSocket.RawData)) { client.close(1008, 'Not authorized for this session.'); closeUpstream(); return } } catch { client.close(1008, 'Not authorized for this session.'); closeUpstream(); return }
       }
       const message = { data, binary: isBinary }
       if (upstream.readyState === WebSocket.OPEN) {
@@ -188,7 +195,15 @@ export function bridgeWebSocket(socket: Duplex, head: Buffer, req: IncomingMessa
     upstream.on('message', (data, isBinary) => {
       if (client.readyState !== WebSocket.OPEN) return
       if (client.bufferedAmount > maxBufferedBytes) { client.close(1009, 'Client buffer limit exceeded'); closeUpstream(); return }
-      client.send(data, { binary: isBinary })
+      let outbound: WebSocket.RawData | string = data
+      if (options.onUpstreamMessage) {
+        try {
+          const rewritten = options.onUpstreamMessage(data as WebSocket.RawData)
+          if (rewritten === null) return
+          if (rewritten !== undefined) outbound = rewritten
+        } catch { return }
+      }
+      client.send(outbound as WebSocket.RawData, { binary: typeof outbound === 'string' ? false : isBinary })
     })
     upstream.on('close', () => { clearTimeout(connectTimeout); client.close() })
     upstream.on('error', () => { clearTimeout(connectTimeout); client.close(1011, 'Upstream unavailable') })
