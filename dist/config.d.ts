@@ -58,7 +58,7 @@ export declare const userConfigSchema: z.ZodObject<{
     passwordSecretRef: z.ZodOptional<z.ZodString>;
 }, "strict", z.ZodTypeAny, {
     username: string;
-    role: "user" | "admin";
+    role: "admin" | "user";
     enabled: boolean;
     id: string;
     createdAt: string;
@@ -67,7 +67,7 @@ export declare const userConfigSchema: z.ZodObject<{
     username: string;
     id: string;
     createdAt: string;
-    role?: "user" | "admin" | undefined;
+    role?: "admin" | "user" | undefined;
     enabled?: boolean | undefined;
     passwordSecretRef?: string | undefined;
 }>;
@@ -117,7 +117,7 @@ export declare const configSchema: z.ZodObject<{
         passwordSecretRef: z.ZodOptional<z.ZodString>;
     }, "strict", z.ZodTypeAny, {
         username: string;
-        role: "user" | "admin";
+        role: "admin" | "user";
         enabled: boolean;
         id: string;
         createdAt: string;
@@ -126,7 +126,7 @@ export declare const configSchema: z.ZodObject<{
         username: string;
         id: string;
         createdAt: string;
-        role?: "user" | "admin" | undefined;
+        role?: "admin" | "user" | undefined;
         enabled?: boolean | undefined;
         passwordSecretRef?: string | undefined;
     }>, "many">>;
@@ -184,7 +184,7 @@ export declare const configSchema: z.ZodObject<{
     listenPort: number;
     users: {
         username: string;
-        role: "user" | "admin";
+        role: "admin" | "user";
         enabled: boolean;
         id: string;
         createdAt: string;
@@ -250,7 +250,7 @@ export declare const configSchema: z.ZodObject<{
         username: string;
         id: string;
         createdAt: string;
-        role?: "user" | "admin" | undefined;
+        role?: "admin" | "user" | undefined;
         enabled?: boolean | undefined;
         passwordSecretRef?: string | undefined;
     }[] | undefined;

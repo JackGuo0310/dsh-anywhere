@@ -22,8 +22,64 @@ const defaults: FormState = {
   enabled: false, local: true, lan: false, tailscale: false, tunnelEnabled: false, listenPort: '4173', targetHost: '127.0.0.1', targetPort: '3080', targetProtocol: 'http', publicBaseUrl: '', trustedProxyCidrs: '', sessionTtlMinutes: '1440', maxRequestBodyBytes: '52428800', adminPasswordSecretRef: 'DSH_REMOTE_ADMIN_HASH', tunnelProvider: 'none', frpExecutablePath: '', frpServerAddress: '', frpServerPort: '7000', frpAuthMethod: 'token', frpTokenSecretRef: 'DSH_REMOTE_FRP_TOKEN', frpToken: '', frpStcpSecretRef: 'DSH_REMOTE_FRP_STCP_SECRET', frpStcpSecret: '', frpTransport: 'https', frpCustomDomain: '', frpTlsEnabled: true, frpStartWithDsh: false, customCommand: '', customArgs: '',
 }
 
+/**
+ * The settings page reuses the DSH settings design language instead of inventing
+ * its own: 18/600 page heading, 13px tertiary intro, 14/22 rows divided by
+ * hairline borders, 34px inputs and 36px buttons, and the native switch
+ * geometry. Only layout lives here; every color, radius and focus ring comes
+ * from the `--dsw-*` design tokens so light and dark mode stay native.
+ */
 const css = `
-.dsh-remote-access{max-width:840px;padding:4px 0 28px;color:var(--dsw-alias-label-primary)}.dsh-remote-heading{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.dsh-remote-intro{margin:0;color:var(--dsw-alias-label-secondary);line-height:1.55}.dsh-remote-version{display:inline-flex;align-items:center;min-height:24px;padding:1px 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}.dsh-remote-card{margin-top:16px;padding:20px;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-1)}.dsh-remote-card h2{margin:0 0 8px;font-size:16px}.dsh-remote-card p{margin:0;color:var(--dsw-alias-label-secondary);line-height:1.5}.dsh-remote-note{padding:14px 16px;border-radius:9px;background:var(--dsw-alias-bg-layer-2)}.dsh-remote-status-grid,.dsh-remote-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 20px;margin-top:16px}.dsh-remote-row{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--dsw-alias-border-l1)}.dsh-remote-value{color:var(--dsw-alias-label-secondary);text-align:right}.dsh-remote-value[data-state=success]{color:var(--dsw-alias-state-success-primary)}.dsh-remote-fields label{display:grid;gap:7px;font-size:14px}.dsh-remote-fields .wide{grid-column:1/-1}.dsh-remote-fields input,.dsh-remote-fields select,.dsh-remote-fields textarea{min-height:44px;padding:9px 11px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit}.dsh-remote-fields textarea{min-height:76px;resize:vertical}.dsh-remote-check{display:flex!important;align-items:center;gap:10px!important}.dsh-remote-check input{min-height:auto;width:18px;height:18px}.dsh-remote-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.dsh-remote-button{min-height:44px;padding:0 14px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer}.dsh-remote-button-primary{border-color:transparent;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-base)}.dsh-remote-button:disabled{opacity:.5;cursor:wait}.dsh-remote-button:focus-visible,.dsh-remote-fields :focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}.dsh-remote-feedback{margin-top:12px;padding:10px 12px;border-radius:8px;background:var(--dsw-alias-bg-layer-2)}.dsh-remote-feedback[data-tone=success]{color:var(--dsw-alias-state-success-primary)}.dsh-remote-feedback[data-tone=error]{color:#c62828!important;border:1px solid #d32f2f;background:#ffebee}.dsh-remote-actions+.dsh-remote-feedback{margin-top:10px}.dsh-remote-subtitle{grid-column:1/-1;margin:8px 0 0;font-size:14px;font-weight:650}.dsh-remote-mode{grid-column:1/-1;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--dsw-alias-border-l1);border-radius:9px;background:var(--dsw-alias-bg-layer-2)}.dsh-remote-hint{flex:1 1 100%;margin:0;font-size:12px;color:var(--dsw-alias-label-secondary)}.dsh-remote-hint[data-tone=warn]{color:var(--dsw-alias-state-warning-primary)}.dsh-remote-mode .dsh-remote-check{flex:1 1 auto}.dsh-remote-mode .dsh-remote-button{margin-top:0}@media(max-width:640px){.dsh-remote-status-grid,.dsh-remote-fields{grid-template-columns:1fr}.dsh-remote-fields .wide,.dsh-remote-subtitle{grid-column:auto}}
+.dra-page{max-width:760px;display:flex;flex-direction:column;color:var(--dsw-alias-label-primary)}
+.dra-heading{margin:0;font-size:18px;font-weight:600;line-height:26px}
+.dra-headingRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dra-intro{margin:6px 0 0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary)}
+.dra-note{margin:12px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+.dra-group{display:flex;flex-direction:column;margin-top:26px}
+.dra-groupTitle{margin:0 0 2px;font-size:15px;font-weight:600;line-height:22px}
+.dra-groupDesc{margin:2px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+.dra-group>*{border-bottom:.5px solid var(--dsw-alias-border-l2)}
+.dra-group>:last-child{border-bottom:0}
+.dra-row{display:flex;align-items:center;gap:8px;padding:16px 0}
+.dra-rowText{display:flex;flex-direction:column;flex:1;gap:4px;min-width:0;padding-right:24px}
+.dra-title{font-size:14px;font-weight:400;line-height:22px;color:var(--dsw-alias-label-primary)}
+.dra-desc{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
+.dra-control{display:inline-flex;align-items:center;gap:8px;flex:0 0 auto}
+.dra-value{font-size:14px;line-height:22px;color:var(--dsw-alias-label-secondary);text-align:right;overflow-wrap:anywhere}
+.dra-tag{display:inline-flex;align-items:center;border-radius:999px;padding:1px 8px;font-size:11px;line-height:17px;font-weight:500;white-space:nowrap;border:.5px solid var(--dsw-alias-border-l4);color:var(--dsw-alias-label-tertiary)}
+.dra-tag[data-tone=success]{border-color:transparent;background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 10%,transparent);color:var(--dsw-alias-state-success-primary)}
+.dra-tag[data-tone=warn]{border-color:transparent;background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 12%,transparent);color:var(--dsw-alias-state-warn-primary)}
+.dra-switch{box-sizing:border-box;position:relative;flex:0 0 auto;width:36px;height:20px;padding:2px;border:0;border-radius:999px;background:var(--dsw-alias-border-l3);cursor:pointer}
+.dra-switch[aria-checked=true]{background:var(--dsw-alias-brand-primary)}
+.dra-switch:disabled{cursor:default;opacity:.5}
+.dra-switch:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
+.dra-thumb{display:block;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-label-primary-foreground);transition:transform .12s ease}
+.dra-switch[aria-checked=false] .dra-thumb{background:var(--dsw-alias-switch-thumb)}
+.dra-switch[aria-checked=true] .dra-thumb{transform:translate(16px)}
+.dra-field{display:flex;flex-direction:column;gap:6px;padding:12px 0}
+.dra-label{font-size:13px;font-weight:500;line-height:1.5;color:var(--dsw-alias-label-primary)}
+.dra-input{box-sizing:border-box;width:100%;height:34px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-3);font:inherit;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary)}
+.dra-input:disabled{opacity:.5;cursor:not-allowed}
+.dra-input:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+textarea.dra-input{height:auto;min-height:76px;padding:8px 12px;resize:vertical;font-family:inherit}
+select.dra-input{appearance:auto}
+.dra-inputSm{width:170px}
+.dra-hint{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
+.dra-hint[data-tone=warn]{color:var(--dsw-alias-state-warn-primary)}
+.dra-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:16px 0}
+.dra-btn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:4px;height:36px;padding:0 14px;border:none;border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:22px;cursor:pointer}
+.dra-btn:disabled{cursor:not-allowed;opacity:.4}
+.dra-btn:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
+.dra-btnPrimary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}
+.dra-btnOutline{box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l3)}
+.dra-btnSm{height:28px;padding:0 10px;border-radius:var(--dsw-radius-sm);font-size:12px;line-height:18px}
+@media(hover:hover){.dra-btnPrimary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}.dra-btn:not(.dra-btnPrimary):hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
+.dra-btn:active:not(:disabled){background:var(--dsw-alias-interactive-bg-active)}
+.dra-status{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
+.dra-status[data-tone=success]{color:var(--dsw-alias-state-success-primary)}
+.dra-status[data-tone=error]{color:var(--dsw-alias-state-error-primary)}
+.dra-empty{margin:0;padding:16px 0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary)}
+.dra-owner{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
 `
 
 function objectOf(value: unknown): Record<string, any> { return value && typeof value === 'object' ? value as Record<string, any> : {} }
@@ -48,6 +104,7 @@ function validateForm(form: FormState, administratorConfigured: boolean, t: Tran
   if (form.tunnelProvider === 'custom' && !String(form.customCommand).trim()) return t('customCommandRequired')
   return undefined
 }
+
 function SettingsSection({ t, call, React }: { t: Translator, call: HostCall, React: ReactLike }) {
   const h = React.createElement
   const [status, setStatus] = React.useState<Record<string, any>>({})
@@ -66,30 +123,144 @@ function SettingsSection({ t, call, React }: { t: Translator, call: HostCall, Re
   }
   const invoke = React.useCallback(async (method: string) => { setFeedbackArea(method === 'discoverNetwork' ? 'lan' : method === 'detectTailscale' ? 'tailscale' : 'overview'); setBusy(method); setFeedback(undefined); try { const value = objectOf(await call(method)); if (method === 'status') populate(value); else if (method === 'discoverNetwork') { const addresses = Array.isArray(value.lanIpv4) ? value.lanIpv4.join('、') : ''; setFeedback({ tone: 'success', message: addresses ? `${t('lanFound')} ${addresses}:${String(value.gatewayPort ?? '')}` : t('lanNotFound') }) } else if (method === 'detectTailscale') { const details = [value.magicDnsName, ...(value.ipv4 ?? []), ...(value.ipv6 ?? [])].filter(Boolean).join(' · '); setFeedback({ tone: value.connected ? 'success' : 'error', message: value.installed === false ? t('tailscaleNotInstalled') : value.connected === false ? t('tailscaleDisconnected') : `${t('tailscaleFound')} ${details}` }) } else { setFeedback({ tone: 'success', message: t(method === 'revokeAllSessions' ? 'sessionsRevoked' : method === 'restartTunnel' ? 'tunnelRestarted' : 'tunnelStarted') }) } } catch (error) { setFeedback({ tone: 'error', message: error instanceof Error ? error.message : String(error) }) } finally { setBusy('') } }, [call, t])
   React.useEffect(() => { void invoke('status') }, [invoke])
-  const save = React.useCallback(async () => { setFeedbackArea('save'); const validationError = validateForm(form, !!status.administratorConfigured, t); if (validationError) { setFeedback({ tone: 'error', message: validationError }); return } setBusy('saveConfig'); setFeedback(undefined); try { const tunnelProvider = String(form.tunnelProvider); const frp = tunnelProvider === 'frp' ? { executablePath: form.frpExecutablePath, serverAddress: form.frpServerAddress, serverPort: Number(form.frpServerPort), authMethod: form.frpAuthMethod, tokenSecretRef: form.frpAuthMethod === 'token' ? form.frpTokenSecretRef : undefined, stcpSecretRef: form.frpTransport === 'stcp' ? form.frpStcpSecretRef : undefined, transport: form.frpTransport, customDomain: form.frpTransport === 'stcp' ? undefined : form.frpCustomDomain, tlsEnabled: form.frpTlsEnabled, startWithDsh: form.frpStartWithDsh } : undefined; const config = { enabled: form.enabled, listeners: { local: form.local === true, lan: form.lan === true, tailscale: form.tailscale === true }, tunnelEnabled: form.tunnelEnabled === true, listenPort: Number(form.listenPort), target: { host: form.targetHost, port: Number(form.targetPort), protocol: form.targetProtocol }, publicBaseUrl: form.publicBaseUrl || undefined, trustedProxyCidrs: String(form.trustedProxyCidrs).split(/\r?\n|,/).map((v) => v.trim()).filter(Boolean), sessionTtlMinutes: Number(form.sessionTtlMinutes), maxRequestBodyBytes: Number(form.maxRequestBodyBytes), adminPasswordSecretRef: form.adminPasswordSecretRef, frp, customCommandEnabled: tunnelProvider === 'custom', customCommand: tunnelProvider === 'custom' ? { command: form.customCommand, args: String(form.customArgs).split(/\r?\n/).filter(Boolean) } : undefined }; await call('saveCommonConfig', { request: { config, secrets: { frpToken: form.frpToken, stcpSecret: form.frpStcpSecret } } }); try { populate(objectOf(await call('status'))) } catch { setStatus((previous) => ({ ...previous, configured: config, running: config.enabled })) } setFeedback({ tone: 'success', message: t('configurationSaved') }); set('frpToken', ''); set('frpStcpSecret', '') } catch (error) { setFeedback({ tone: 'error', message: error instanceof Error ? error.message : String(error) }) } finally { setBusy('') } }, [call, form, t])
-  const changePassword = React.useCallback(async () => { if (newPassword.length < 10 || newPassword !== confirmPassword) { setFeedback({ tone: 'error', message: t(newPassword.length < 10 ? 'passwordTooShort' : 'passwordMismatch') }); return } setBusy('password'); try { await call('changePassword', { request: { currentPassword, newPassword } }); setCurrentPassword(''); setNewPassword(''); setConfirmPassword(''); setFeedback({ tone: 'success', message: t(status.administratorConfigured ? 'passwordChanged' : 'passwordInitialized') }); populate(objectOf(await call('status'))) } catch (error) { setFeedback({ tone: 'error', message: error instanceof Error ? error.message : String(error) }) } finally { setBusy('') } }, [call, confirmPassword, currentPassword, newPassword, status.administratorConfigured, t])
-  const input = (key: string, label: string, type = 'text', wide = false) => h('label', { className: wide ? 'wide' : '' }, t(label), h('input', { type, value: form[key], disabled: !!busy, onWheel: type === 'number' ? (e: any) => e.currentTarget.blur() : undefined, onChange: (e: any) => set(key, e.target.value) }))
-  const select = (key: string, label: string, options: Array<[string,string]>) => h('label', null, t(label), h('select', { value: form[key], disabled: !!busy, onChange: (e: any) => set(key, e.target.value) }, ...options.map(([value, labelKey]) => h('option', { value, key: value }, t(labelKey)))))
-  const check = (key: string, label: string) => h('label', { className: 'dsh-remote-check' }, h('input', { type: 'checkbox', checked: form[key] === true, disabled: !!busy, onChange: (e: any) => set(key, e.target.checked) }), t(label))
-  const action = (method: string, label: string) => h('button', { className: 'dsh-remote-button', disabled: !!busy, onClick: () => invoke(method), key: method }, t(label))
-  const areaFeedback = (area: string) => feedback && feedbackArea === area ? h('div', { className: 'dsh-remote-feedback wide', 'data-tone': feedback.tone, role: feedback.tone === 'error' ? 'alert' : 'status' }, feedback.message) : null
-  // Show what each mode actually bound, so an enabled-but-unbound mode is visible instead of silent.
+  const save = React.useCallback(async () => { setFeedbackArea('save'); const validationError = validateForm(form, !!status.administratorConfigured, t); if (validationError) { setFeedback({ tone: 'error', message: validationError }); return } setBusy('saveConfig'); setFeedback(undefined); try { const tunnelProvider = String(form.tunnelProvider); const frp = tunnelProvider === 'frp' ? { executablePath: form.frpExecutablePath, serverAddress: form.frpServerAddress, serverPort: Number(form.frpServerPort), authMethod: form.frpAuthMethod, tokenSecretRef: form.frpAuthMethod === 'token' ? form.frpTokenSecretRef : undefined, stcpSecretRef: form.frpTransport === 'stcp' ? form.frpStcpSecretRef : undefined, transport: form.frpTransport, customDomain: form.frpTransport === 'stcp' ? undefined : form.frpCustomDomain, tlsEnabled: form.frpTlsEnabled, startWithDsh: form.frpStartWithDsh } : undefined; const config = { enabled: form.enabled, listeners: { local: form.local === true, lan: form.lan === true, tailscale: form.tailscale === true }, tunnelEnabled: form.tunnelEnabled === true, listenPort: Number(form.listenPort), target: { host: form.targetHost, port: Number(form.targetPort), protocol: form.targetProtocol }, publicBaseUrl: form.publicBaseUrl || undefined, trustedProxyCidrs: String(form.trustedProxyCidrs).split(/\r?\n|,/).map((v) => v.trim()).filter(Boolean), sessionTtlMinutes: Number(form.sessionTtlMinutes), maxRequestBodyBytes: Number(form.maxRequestBodyBytes), adminPasswordSecretRef: form.adminPasswordSecretRef, frp, customCommandEnabled: tunnelProvider === 'custom', customCommand: tunnelProvider === 'custom' ? { command: form.customCommand, args: String(form.customArgs).split(/\r?\n/).filter(Boolean) } : undefined }; await call('saveCommonConfig', { request: { config, secrets: { frpToken: form.frpToken, stcpSecret: form.frpStcpSecret } } }); setFeedback({ tone: 'success', message: t('configurationSaved') }); try { populate(objectOf(await call('status'))) } catch { setStatus((previous) => ({ ...previous, configured: config, running: config.enabled })) } } catch (error) { setFeedback({ tone: 'error', message: error instanceof Error ? error.message : String(error) }) } finally { setBusy('') } }, [call, form, status.administratorConfigured, t])
+  const changePassword = React.useCallback(async () => { if (newPassword.length < 10 || newPassword !== confirmPassword) { setFeedbackArea('password'); setFeedback({ tone: 'error', message: t(newPassword.length < 10 ? 'passwordTooShort' : 'passwordMismatch') }); return } setFeedbackArea('password'); setBusy('password'); setFeedback(undefined); try { await call('changePassword', { request: { currentPassword, newPassword } }); setCurrentPassword(''); setNewPassword(''); setConfirmPassword(''); setFeedback({ tone: 'success', message: t(status.administratorConfigured ? 'passwordChanged' : 'passwordInitialized') }); populate(objectOf(await call('status'))) } catch (error) { setFeedback({ tone: 'error', message: error instanceof Error ? error.message : String(error) }) } finally { setBusy('') } }, [call, confirmPassword, currentPassword, newPassword, status.administratorConfigured, t])
+
+  // --- native building blocks -------------------------------------------------
+  const areaFeedback = (area: string) => feedback && feedbackArea === area
+    ? h('p', { className: 'dra-status', 'data-tone': feedback.tone, role: feedback.tone === 'error' ? 'alert' : 'status', key: `fb-${area}` }, feedback.message)
+    : null
+  const button = (label: string, onClick: () => void, options: { primary?: boolean, outline?: boolean, small?: boolean, disabled?: boolean, key?: string } = {}) => h('button', {
+    type: 'button', key: options.key ?? label,
+    className: `dra-btn${options.primary ? ' dra-btnPrimary' : ''}${options.outline ? ' dra-btnOutline' : ''}${options.small ? ' dra-btnSm' : ''}`,
+    disabled: options.disabled ?? !!busy,
+    onClick,
+  }, t(label))
+  const tag = (value: string, tone?: 'success' | 'warn') => h('span', { className: 'dra-tag', 'data-tone': tone, key: value }, value)
+  const row = (label: string, description: unknown, control: unknown, key = label) => h('div', { className: 'dra-row', key },
+    h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, t(label)), description ? h('p', { className: 'dra-desc' }, description as any) : null),
+    control ? h('div', { className: 'dra-control' }, control as any) : null)
+  const switchControl = (key: string, label: string, extra?: unknown) => h('div', { className: 'dra-control' },
+    extra ? extra as any : null,
+    h('button', {
+      type: 'button', role: 'switch', 'aria-checked': form[key] === true, 'aria-label': t(label),
+      className: 'dra-switch', disabled: !!busy,
+      onClick: () => set(key, form[key] !== true),
+    }, h('span', { className: 'dra-thumb' })))
+  const field = (key: string, label: string, options: { type?: string, hint?: string, placeholder?: string } = {}) => h('div', { className: 'dra-field', key },
+    h('label', { className: 'dra-label', htmlFor: `dra-${key}` }, t(label)),
+    h('input', {
+      id: `dra-${key}`, className: 'dra-input', type: options.type ?? 'text', placeholder: options.placeholder,
+      value: String(form[key] ?? ''), disabled: !!busy,
+      onWheel: options.type === 'number' ? (e: any) => e.currentTarget.blur() : undefined,
+      onChange: (e: any) => set(key, e.target.value),
+    }),
+    options.hint ? h('p', { className: 'dra-hint' }, t(options.hint)) : null)
+  const selectField = (key: string, label: string, options: Array<[string, string]>) => h('div', { className: 'dra-field', key },
+    h('label', { className: 'dra-label', htmlFor: `dra-${key}` }, t(label)),
+    h('select', { id: `dra-${key}`, className: 'dra-input', value: String(form[key] ?? ''), disabled: !!busy, onChange: (e: any) => set(key, e.target.value) },
+      ...options.map(([value, labelKey]) => h('option', { value, key: value }, t(labelKey)))))
+  const textArea = (key: string, label: string) => h('div', { className: 'dra-field', key },
+    h('label', { className: 'dra-label', htmlFor: `dra-${key}` }, t(label)),
+    h('textarea', { id: `dra-${key}`, className: 'dra-input', value: String(form[key] ?? ''), disabled: !!busy, onChange: (e: any) => set(key, e.target.value) }))
+  const passwordInput = (value: string, onChange: (next: string) => void, id: string) => h('input', {
+    id, className: 'dra-input', type: 'password', autoComplete: 'new-password',
+    value, disabled: !!busy, onChange: (e: any) => onChange(e.target.value),
+  })
+
+  // --- live listener state ----------------------------------------------------
   const liveAddresses: string[] = Array.isArray(status.addresses) ? status.addresses : []
   const isTailscale = (address: string) => { const [first, second] = address.split('.').map(Number); return first === 100 && second >= 64 && second <= 127 }
   const addressesFor = (kind: 'local' | 'lan' | 'tailscale') => liveAddresses.filter((address) => kind === 'local' ? address === '127.0.0.1' : kind === 'tailscale' ? isTailscale(address) : address !== '127.0.0.1' && !isTailscale(address))
   const modeHint = (kind: 'local' | 'lan' | 'tailscale', on: boolean) => {
     const found = addressesFor(kind)
-    if (!on) return h('p', { className: 'dsh-remote-hint' }, t('modeDisabled'))
-    if (!status.running) return h('p', { className: 'dsh-remote-hint' }, t('notRunning'))
-    if (!found.length) return h('p', { className: 'dsh-remote-hint', 'data-tone': 'warn' }, t(kind === 'tailscale' ? 'noTailscaleAddress' : 'noLanAddress'))
-    return h('p', { className: 'dsh-remote-hint' }, `${t('boundTo')} ${found.map((address) => `${address}:${String(form.listenPort)}`).join('、')}`)
+    if (!on) return t('modeDisabled')
+    if (!status.running) return t('notRunning')
+    if (!found.length) return t(kind === 'tailscale' ? 'noTailscaleAddress' : 'noLanAddress')
+    return `${t('boundTo')} ${found.map((address) => `${address}:${String(form.listenPort)}`).join('、')}`
   }
-  const configured = objectOf(status.configured), tunnel = objectOf(status.tunnel)
-  return h('main', { className: 'dsh-remote-access' }, h('div', { className: 'dsh-remote-heading' }, h('p', { className: 'dsh-remote-intro' }, t('summary')), h('span', { className: 'dsh-remote-version', title: `@dsh-community/dsh-remote-access v${pluginVersion}` }, `v${pluginVersion}`)), h('section', { className: 'dsh-remote-note' }, h('p', null, t('safetyBody'))),
-    h('section', { className: 'dsh-remote-card' }, h('h2', null, t('overviewTitle')), h('div', { className: 'dsh-remote-status-grid' }, ...[[t('gatewayRunning'), status.running ? t('yes') : t('no')],[t('administratorReady'), status.administratorConfigured ? t('yes') : t('no')],[t('listenAddress'), status.bound?.length ? status.bound.join(' · ') : t('notRunning')],[t('tunnelState'), status.tunnel ? (tunnel.state ?? tunnel.id) : t('notConfigured')]].map(([label,value]) => h('div', { className: 'dsh-remote-row', key: label }, h('span', null, label), h('span', { className: 'dsh-remote-value' }, value)))), h('div', { className: 'dsh-remote-actions' }, ...['status'].map((method) => h('button', { className: 'dsh-remote-button', disabled: !!busy, onClick: () => invoke(method), key: method }, t('refreshStatus')))),feedback && feedbackArea === 'overview' ? h('div',{className:'dsh-remote-feedback wide','data-tone':feedback.tone,role:feedback.tone==='error'?'alert':'status'},feedback.message):null),
-    h('section', { className: 'dsh-remote-card' }, h('h2', null, t('configurationTitle')), h('p', null, t('configurationBody')), h('div', { className: 'dsh-remote-fields' }, check('enabled','enableGateway'), h('div', { className: 'dsh-remote-subtitle wide' }, t('accessMode')), h('div', { className: 'dsh-remote-mode wide' }, check('local','modeLocal'), modeHint('local', form.local === true)), h('div', { className: 'dsh-remote-mode wide' }, check('lan','modeLan'), action('discoverNetwork','discoverNetwork'), modeHint('lan', form.lan === true)), areaFeedback('lan'), h('div', { className: 'dsh-remote-mode wide' }, check('tailscale','modeTailscale'), action('detectTailscale','detectTailscale'), modeHint('tailscale', form.tailscale === true)), areaFeedback('tailscale'), input('listenPort','gatewayPort','number'), input('targetHost','targetHost'), input('targetPort','targetPort','number'), select('targetProtocol','targetProtocol',[['http','protocolHttp'],['https','protocolHttps']]), input('sessionTtlMinutes','sessionTtlMinutes','number'), input('maxRequestBodyBytes','maxRequestBodyBytes','number'), input('adminPasswordSecretRef','adminPasswordSecretRef'), h('label', { className: 'wide' }, t('trustedProxyCidrs'), h('textarea', { value: form.trustedProxyCidrs, disabled: !!busy, onChange: (e: any) => set('trustedProxyCidrs',e.target.value) })), h('div', { className: 'dsh-remote-subtitle wide' }, t('tunnelConfiguration')), h('div', { className: 'dsh-remote-mode wide' }, check('tunnelEnabled','modeTunnel')), form.tunnelEnabled ? input('publicBaseUrl','publicBaseUrl','url') : null, form.tunnelEnabled ? select('tunnelProvider','tunnelProvider',[['none','providerNone'],['frp','providerFrp'],['custom','providerCustom']]) : null, form.tunnelEnabled && form.tunnelProvider === 'frp' ? [input('frpExecutablePath','frpExecutablePath'),input('frpServerAddress','frpServerAddress'),input('frpServerPort','frpServerPort','number'),select('frpAuthMethod','frpAuthMethod',[['token','authToken'],['oidc','authOidc'],['none','authNone']]),select('frpTransport','frpTransport',[['https','protocolHttps'],['http','protocolHttp'],['stcp','transportStcp']]),input('frpCustomDomain','frpCustomDomain'),check('frpTlsEnabled','frpTlsEnabled'),check('frpStartWithDsh','frpStartWithDsh'),form.frpAuthMethod === 'token' ? input('frpTokenSecretRef','frpTokenSecretRef') : null,form.frpAuthMethod === 'token' ? input('frpToken','frpToken','password') : null,form.frpTransport === 'stcp' ? input('frpStcpSecretRef','frpStcpSecretRef') : null,form.frpTransport === 'stcp' ? input('frpStcpSecret','frpStcpSecret','password') : null] : null, form.tunnelProvider === 'custom' ? [input('customCommand','customCommand', 'text', true),h('label',{className:'wide'},t('customArgs'),h('textarea',{value:form.customArgs,disabled:!!busy,onChange:(e:any)=>set('customArgs',e.target.value)}))] : null), h('div', { className: 'dsh-remote-actions' }, h('button', { className: 'dsh-remote-button dsh-remote-button-primary', disabled: !!busy || !status.administratorConfigured, onClick: save }, busy === 'saveConfig' ? t('working') : t('saveAndApply'))),feedback && feedbackArea === 'save' ? h('div',{className:'dsh-remote-feedback wide','data-tone':feedback.tone,role:feedback.tone==='error'?'alert':'status'},feedback.message):null),
-    h('section', { className: 'dsh-remote-card' }, h('h2', null, t(status.administratorConfigured ? 'changePasswordTitle' : 'initializePasswordTitle')), h('p', null, t(status.administratorConfigured ? 'changePasswordBody' : 'initializePasswordBody')), h('div', { className: 'dsh-remote-fields' }, status.administratorConfigured ? h('label', null, t('currentPassword'), h('input',{type:'password',value:currentPassword,onChange:(e:any)=>setCurrentPassword(e.target.value)})) : null,h('label',null,t('newPassword'),h('input',{type:'password',value:newPassword,onChange:(e:any)=>setNewPassword(e.target.value)})),h('label',null,t('confirmPassword'),h('input',{type:'password',value:confirmPassword,onChange:(e:any)=>setConfirmPassword(e.target.value)}))),h('div',{className:'dsh-remote-actions'},h('button',{className:'dsh-remote-button dsh-remote-button-primary',disabled:!!busy,onClick:changePassword},t(status.administratorConfigured?'changePassword':'initializePassword')))),
-    h('section', { className: 'dsh-remote-card' }, h('h2', null, t('tunnelTitle')), h('p', null, t('tunnelBody')), h('div',{className:'dsh-remote-actions'},h('button',{className:'dsh-remote-button dsh-remote-button-primary',disabled:!!busy,onClick:()=>invoke('startTunnel')},t('startTunnel')),h('button',{className:'dsh-remote-button',disabled:!!busy,onClick:()=>invoke('restartTunnel')},t('restartTunnel')),h('button',{className:'dsh-remote-button',disabled:!!busy||!status.running,onClick:()=>invoke('revokeAllSessions')},t('revokeSessions')))),
+  const tunnel = objectOf(status.tunnel)
+
+  return h('main', { className: 'dra-page' },
+    h('div', { className: 'dra-headingRow' },
+      h('h2', { className: 'dra-heading' }, t('title')),
+      h('span', { className: 'dra-tag', title: `@dsh-community/dsh-remote-access v${pluginVersion}` }, `v${pluginVersion}`)),
+    h('p', { className: 'dra-intro' }, t('summary')),
+    h('p', { className: 'dra-note' }, t('safetyBody')),
+
+    // Status
+    h('section', { className: 'dra-group', key: 'status' },
+      h('h3', { className: 'dra-groupTitle' }, t('overviewTitle')),
+      row('gatewayRunning', null, status.running ? tag(t('yes'), 'success') : tag(t('no'))),
+      row('administratorReady', null, status.administratorConfigured ? tag(t('yes'), 'success') : tag(t('no'), 'warn')),
+      row('listenAddress', null, h('span', { className: 'dra-value' }, status.bound?.length ? status.bound.join(' · ') : t('notRunning'))),
+      row('tunnelState', null, h('span', { className: 'dra-value' }, status.tunnel ? String(tunnel.state ?? tunnel.id) : t('notConfigured'))),
+      h('div', { className: 'dra-actions', key: 'status-actions' }, button('refreshStatus', () => void invoke('status'), { outline: true }), areaFeedback('overview'))),
+
+    // Access configuration
+    h('section', { className: 'dra-group', key: 'configuration' },
+      h('h3', { className: 'dra-groupTitle' }, t('configurationTitle')),
+      h('p', { className: 'dra-groupDesc' }, t('configurationBody')),
+      row('enableGateway', null, switchControl('enabled', 'enableGateway')),
+      row('modeLocal', modeHint('local', form.local === true), switchControl('local', 'modeLocal')),
+      row('modeLan', modeHint('lan', form.lan === true), switchControl('lan', 'modeLan', button('discoverNetwork', () => void invoke('discoverNetwork'), { small: true, outline: true, key: 'discover' }))),
+      row('modeTailscale', modeHint('tailscale', form.tailscale === true), switchControl('tailscale', 'modeTailscale', button('detectTailscale', () => void invoke('detectTailscale'), { small: true, outline: true, key: 'detect' }))),
+      row('modeTunnel', null, switchControl('tunnelEnabled', 'modeTunnel')),
+      areaFeedback('lan'), areaFeedback('tailscale'),
+      field('listenPort', 'gatewayPort', { type: 'number' }),
+      field('targetHost', 'targetHost'),
+      field('targetPort', 'targetPort', { type: 'number' }),
+      selectField('targetProtocol', 'targetProtocol', [['http', 'protocolHttp'], ['https', 'protocolHttps']]),
+      field('sessionTtlMinutes', 'sessionTtlMinutes', { type: 'number' }),
+      field('maxRequestBodyBytes', 'maxRequestBodyBytes', { type: 'number' }),
+      field('adminPasswordSecretRef', 'adminPasswordSecretRef'),
+      textArea('trustedProxyCidrs', 'trustedProxyCidrs'),
+      form.tunnelEnabled ? field('publicBaseUrl', 'publicBaseUrl', { type: 'url' }) : null,
+      form.tunnelEnabled ? selectField('tunnelProvider', 'tunnelProvider', [['none', 'providerNone'], ['frp', 'providerFrp'], ['custom', 'providerCustom']]) : null,
+      form.tunnelEnabled && form.tunnelProvider === 'frp' ? field('frpExecutablePath', 'frpExecutablePath') : null,
+      form.tunnelEnabled && form.tunnelProvider === 'frp' ? field('frpServerAddress', 'frpServerAddress') : null,
+      form.tunnelEnabled && form.tunnelProvider === 'frp' ? field('frpServerPort', 'frpServerPort', { type: 'number' }) : null,
+      form.tunnelEnabled && form.tunnelProvider === 'frp' ? selectField('frpAuthMethod', 'frpAuthMethod', [['token', 'authToken'], ['oidc', 'authOidc'], ['none', 'authNone']]) : null,
+      form.tunnelEnabled && form.tunnelProvider === 'frp' ? field('frpTokenSecretRef', 'frpTokenSecretRef') : null,
+      form.tunnelEnabled && form.tunnelProvider === 'frp' ? field('frpToken', 'frpToken', { type: 'password' }) : null,
+      form.tunnelEnabled && form.tunnelProvider === 'frp' ? selectField('frpTransport', 'frpTransport', [['https', 'protocolHttps'], ['http', 'protocolHttp'], ['stcp', 'transportStcp']]) : null,
+      form.tunnelEnabled && form.tunnelProvider === 'frp' && form.frpTransport !== 'stcp' ? field('frpCustomDomain', 'frpCustomDomain') : null,
+      form.tunnelEnabled && form.tunnelProvider === 'frp' && form.frpTransport === 'stcp' ? field('frpStcpSecretRef', 'frpStcpSecretRef') : null,
+      form.tunnelEnabled && form.tunnelProvider === 'frp' && form.frpTransport === 'stcp' ? field('frpStcpSecret', 'frpStcpSecret', { type: 'password' }) : null,
+      form.tunnelEnabled && form.tunnelProvider === 'custom' ? field('customCommand', 'customCommand') : null,
+      form.tunnelEnabled && form.tunnelProvider === 'custom' ? textArea('customArgs', 'customArgs') : null,
+      form.tunnelEnabled && form.tunnelProvider === 'frp' ? row('frpTlsEnabled', null, switchControl('frpTlsEnabled', 'frpTlsEnabled')) : null,
+      form.tunnelEnabled && form.tunnelProvider === 'frp' ? row('frpStartWithDsh', null, switchControl('frpStartWithDsh', 'frpStartWithDsh')) : null,
+      h('div', { className: 'dra-actions', key: 'save-actions' },
+        button('saveAndApply', () => void save(), { primary: true }),
+        areaFeedback('save'))),
+
+    // Administrator password
+    h('section', { className: 'dra-group', key: 'password' },
+      h('h3', { className: 'dra-groupTitle' }, t(status.administratorConfigured ? 'changePasswordTitle' : 'initializePasswordTitle')),
+      h('p', { className: 'dra-groupDesc' }, t(status.administratorConfigured ? 'changePasswordBody' : 'initializePasswordBody')),
+      status.administratorConfigured ? h('div', { className: 'dra-field', key: 'current' },
+        h('label', { className: 'dra-label', htmlFor: 'dra-current-password' }, t('currentPassword')),
+        passwordInput(currentPassword, setCurrentPassword, 'dra-current-password')) : null,
+      h('div', { className: 'dra-field', key: 'new' },
+        h('label', { className: 'dra-label', htmlFor: 'dra-new-password' }, t('newPassword')),
+        passwordInput(newPassword, setNewPassword, 'dra-new-password')),
+      h('div', { className: 'dra-field', key: 'confirm' },
+        h('label', { className: 'dra-label', htmlFor: 'dra-confirm-password' }, t('confirmPassword')),
+        passwordInput(confirmPassword, setConfirmPassword, 'dra-confirm-password')),
+      h('div', { className: 'dra-actions', key: 'password-actions' },
+        button(status.administratorConfigured ? 'changePassword' : 'initializePassword', () => void changePassword(), { primary: true }),
+        areaFeedback('password'))),
+
+    // Connections and sessions
+    h('section', { className: 'dra-group', key: 'tunnel' },
+      h('h3', { className: 'dra-groupTitle' }, t('tunnelTitle')),
+      h('p', { className: 'dra-groupDesc' }, t('tunnelBody')),
+      h('div', { className: 'dra-actions', key: 'tunnel-actions' },
+        button('startTunnel', () => void invoke('startTunnel'), { primary: true }),
+        button('restartTunnel', () => void invoke('restartTunnel'), { outline: true }),
+        button('revokeSessions', () => void invoke('revokeAllSessions'), { disabled: !!busy || !status.running }))),
+
     h(UsersSection, { t, call, React }))
 }
 
@@ -110,36 +281,60 @@ function UsersSection({ t, call, React }: { t: Translator, call: HostCall, React
   React.useEffect(() => { void load() }, [load])
   const run = React.useCallback(async (method: string, args: unknown, messageKey: string) => { setBusy(method); setFeedback(undefined); try { await call(method, args); setFeedback({ tone: 'success', message: t(messageKey) }); await load() } catch (error) { setFeedback({ tone: 'error', message: error instanceof Error ? error.message : String(error) }) } finally { setBusy('') } }, [call, load, t])
   const setEdit = (id: string, value: string) => setEditPasswords((previous) => ({ ...previous, [id]: value }))
-  return h('section', { className: 'dsh-remote-card' },
-    h('h2', null, t('usersTitle')),
-    h('p', null, t('usersBody')),
-    feedback ? h('div', { className: 'dsh-remote-feedback wide', 'data-tone': feedback.tone, role: feedback.tone === 'error' ? 'alert' : 'status' }, feedback.message) : null,
-    h('div', { className: 'dsh-remote-fields' },
-      h('label', null, t('username'), h('input', { value: newUsername, disabled: !!busy, placeholder: 'alice', onChange: (e: any) => setNewUsername(e.target.value) })),
-      h('label', null, t('newPassword'), h('input', { type: 'password', value: newPassword, disabled: !!busy, onChange: (e: any) => setNewPassword(e.target.value) })),
-      h('label', null, t('role'), h('select', { value: newRole, disabled: !!busy, onChange: (e: any) => setNewRole(e.target.value) }, h('option', { value: 'user' }, t('roleUser')), h('option', { value: 'admin' }, t('roleAdmin')))),
-      h('div', { className: 'dsh-remote-actions' }, h('button', { className: 'dsh-remote-button dsh-remote-button-primary', disabled: !!busy || !newUsername.trim() || newPassword.length < 10, onClick: () => void (async () => { await run('createUser', { request: { username: newUsername.trim(), password: newPassword, role: newRole } }, 'userCreated'); setNewUsername(''); setNewPassword('') })() }, t('createUser')))),
-    h('div', { className: 'dsh-remote-fields' },
-      h('div', { className: 'dsh-remote-subtitle wide' }, t('userListTitle')),
-      ...((users.length ? users.map((user) => h('div', { className: 'dsh-remote-mode wide', key: user.id },
-        h('span', null, `${user.username} · ${user.role === 'admin' ? t('roleAdmin') : t('roleUser')} · ${user.enabled ? t('enabledLabel') : t('disabledLabel')}`),
-        h('input', { type: 'password', placeholder: t('newPassword'), value: editPasswords[user.id] ?? '', disabled: !!busy, onChange: (e: any) => setEdit(user.id, e.target.value) }),
-        h('button', { className: 'dsh-remote-button', disabled: !!busy || !editPasswords[user.id] || editPasswords[user.id].length < 10, onClick: () => void run('setUserPassword', { request: { userId: user.id, newPassword: editPasswords[user.id] } }, 'passwordChanged') }, t('savePassword')),
-        h('button', { className: 'dsh-remote-button', disabled: !!busy, onClick: () => void run('setUserEnabled', { request: { userId: user.id, enabled: !user.enabled } }, 'userUpdated') }, user.enabled ? t('disableUser') : t('enableUser')),
-        h('button', { className: 'dsh-remote-button', disabled: !!busy, onClick: () => void run('deleteUser', { request: { userId: user.id } }, 'userDeleted') }, t('deleteUser')),
-      )) : [h('p', { className: 'dsh-remote-hint' }, t('userListEmpty'))] as unknown[])),
-    h('div', { className: 'dsh-remote-fields' },
-      h('div', { className: 'dsh-remote-subtitle wide' }, t('sessionOwnersTitle')),
-      h('label', null, t('sessionId'), h('input', { value: transferSessionId, disabled: !!busy, onChange: (e: any) => setTransferSessionId(e.target.value) })),
-      h('label', null, t('transferTo'), h('select', { value: transferUser, disabled: !!busy, onChange: (e: any) => setTransferUser(e.target.value) }, h('option', { value: '' }, ''), ...users.map((user) => h('option', { value: user.id, key: user.id }, user.username)))),
-      h('div', { className: 'dsh-remote-actions' }, h('button', { className: 'dsh-remote-button dsh-remote-button-primary', disabled: !!busy || !transferSessionId.trim() || !transferUser, onClick: () => void run('transferOwnership', { request: { sessionId: transferSessionId.trim(), toUserId: transferUser } }, 'ownershipTransferred') }, t('transferOwnership'))),
-      ...((owners.length ? owners.map((owner) => h('span', { className: 'dsh-remote-hint', key: owner.sessionId }, `${owner.sessionId} → ${users.find((u) => u.id === owner.ownerUserId)?.username ?? owner.ownerUserId}`)) : [h('p', { className: 'dsh-remote-hint' }, t('ownersEmpty'))]) as unknown[]))
-  ))
+  const button = (label: string, onClick: () => void, options: { primary?: boolean, outline?: boolean, small?: boolean, disabled?: boolean, key?: string } = {}) => h('button', {
+    type: 'button', key: options.key ?? label,
+    className: `dra-btn${options.primary ? ' dra-btnPrimary' : ''}${options.outline ? ' dra-btnOutline' : ''}${options.small ? ' dra-btnSm' : ''}`,
+    disabled: options.disabled ?? !!busy,
+    onClick,
+  }, t(label))
+  const field = (id: string, label: string, value: string, onChange: (next: string) => void, type = 'text', placeholder?: string) => h('div', { className: 'dra-field', key: id },
+    h('label', { className: 'dra-label', htmlFor: id }, t(label)),
+    h('input', { id, className: 'dra-input', type, placeholder, value, disabled: !!busy, onChange: (e: any) => onChange(e.target.value) }))
+  const select = (id: string, label: string, value: string, options: Array<[string, string]>, onChange: (next: string) => void) => h('div', { className: 'dra-field', key: id },
+    h('label', { className: 'dra-label', htmlFor: id }, t(label)),
+    h('select', { id, className: 'dra-input', value, disabled: !!busy, onChange: (e: any) => onChange(e.target.value) },
+      ...options.map(([optionValue, labelKey]) => h('option', { value: optionValue, key: optionValue }, labelKey ? t(labelKey) : ''))))
+  const selectRaw = (id: string, label: string, value: string, options: Array<[string, string]>, onChange: (next: string) => void) => h('div', { className: 'dra-field', key: id },
+    h('label', { className: 'dra-label', htmlFor: id }, t(label)),
+    h('select', { id, className: 'dra-input', value, disabled: !!busy, onChange: (e: any) => onChange(e.target.value) },
+      ...options.map(([optionValue, optionLabel]) => h('option', { value: optionValue, key: optionValue }, optionLabel))))
+  const userRow = (user: UserMeta) => h('div', { className: 'dra-row', key: user.id },
+    h('div', { className: 'dra-rowText' },
+      h('span', { className: 'dra-title' }, user.username),
+      h('p', { className: 'dra-desc' }, `${user.role === 'admin' ? t('roleAdmin') : t('roleUser')} · ${user.enabled ? t('enabledLabel') : t('disabledLabel')}`)),
+    h('div', { className: 'dra-control' },
+      h('input', {
+        id: `dra-user-password-${user.id}`, className: 'dra-input dra-inputSm', type: 'password', autoComplete: 'new-password',
+        placeholder: t('newPassword'), value: editPasswords[user.id] ?? '', disabled: !!busy,
+        onChange: (e: any) => setEdit(user.id, e.target.value),
+      }),
+      button('savePassword', () => void run('setUserPassword', { request: { userId: user.id, newPassword: editPasswords[user.id] } }, 'passwordChanged'), { small: true, outline: true, disabled: !!busy || !editPasswords[user.id] || editPasswords[user.id].length < 10, key: `pw-${user.id}` }),
+      button(user.enabled ? 'disableUser' : 'enableUser', () => void run('setUserEnabled', { request: { userId: user.id, enabled: !user.enabled } }, 'userUpdated'), { small: true, key: `en-${user.id}` }),
+      button('deleteUser', () => void run('deleteUser', { request: { userId: user.id } }, 'userDeleted'), { small: true, key: `del-${user.id}` })))
+  const ownerRow = (owner: { sessionId: string, ownerUserId: string }) => h('div', { className: 'dra-row', key: owner.sessionId },
+    h('div', { className: 'dra-rowText' },
+      h('span', { className: 'dra-title' }, owner.sessionId),
+      h('p', { className: 'dra-desc' }, users.find((user) => user.id === owner.ownerUserId)?.username ?? owner.ownerUserId)))
+  return h('section', { className: 'dra-group', key: 'users' },
+    h('h3', { className: 'dra-groupTitle' }, t('usersTitle')),
+    h('p', { className: 'dra-groupDesc' }, t('usersBody')),
+    field('dra-new-username', 'username', newUsername, setNewUsername, 'text', 'alice'),
+    field('dra-new-user-password', 'newPassword', newPassword, setNewPassword, 'password'),
+    select('dra-new-user-role', 'role', newRole, [['user', 'roleUser'], ['admin', 'roleAdmin']], setNewRole),
+    h('div', { className: 'dra-actions', key: 'create-user' },
+      button('createUser', () => void (async () => { await run('createUser', { request: { username: newUsername.trim(), password: newPassword, role: newRole } }, 'userCreated'); setNewUsername(''); setNewPassword('') })(), { primary: true, disabled: !!busy || !newUsername.trim() || newPassword.length < 10 }),
+      feedback ? h('p', { className: 'dra-status', 'data-tone': feedback.tone, role: feedback.tone === 'error' ? 'alert' : 'status' }, feedback.message) : null),
+    h('div', { className: 'dra-row', key: 'user-list-title' }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, t('userListTitle')))),
+    ...(users.length ? users.map(userRow) : [h('p', { className: 'dra-empty', key: 'no-users' }, t('userListEmpty'))]),
+    h('div', { className: 'dra-row', key: 'owners-title' }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, t('sessionOwnersTitle')))),
+    field('dra-transfer-session', 'sessionId', transferSessionId, setTransferSessionId),
+    selectRaw('dra-transfer-user', 'transferTo', transferUser, [['', ''], ...users.map((user) => [user.id, user.username] as [string, string])], setTransferUser),
+    h('div', { className: 'dra-actions', key: 'transfer' },
+      button('transferOwnership', () => void run('transferOwnership', { request: { sessionId: transferSessionId.trim(), toUserId: transferUser } }, 'ownershipTransferred'), { primary: true, disabled: !!busy || !transferSessionId.trim() || !transferUser })),
+    ...(owners.length ? owners.map(ownerRow) : [h('p', { className: 'dra-empty', key: 'no-owners' }, t('ownersEmpty'))]))
 }
 
 async function callRemoteHost(ctx: ClientContext, method: string, args: Record<string, unknown> = {}): Promise<unknown> { const result = await ctx.connection.rpc.call('/api', `${remoteNamespace}/${method}`, { args }); if (result.ok) return result.value; throw new Error(result.error?.message ?? `Remote call ${method} failed.`) }
-// (UsersSection closing paren)
-// fix
 function insertStyles(): (() => void) | void { if (typeof document === 'undefined' || !document.head) return; const existing = document.head.querySelector('style[data-dsh-remote-access-styles]'); if (existing) return; const style = document.createElement('style'); style.dataset.dshRemoteAccessStyles=''; style.textContent=css; document.head.append(style); return () => style.remove() }
 export function createClientModule(React: ReactLike) { return { inject: ['slots','locale','connection'], apply(ctx: ClientContext) { ctx.effect(() => insertStyles()); ctx.effect(() => ctx.locale.register(localeNamespace,dictionaries)); const t=ctx.locale.bind(localeNamespace); const call:HostCall=(method,args)=>callRemoteHost(ctx,method,(args as Record<string,unknown>|undefined)??{}); ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({name:'settings.section',id:sectionId,order:80,label:()=>t('title'),inject:()=>({t,call,React})},SettingsSection))) } } }
 export const clientModule = { packageId, sectionId, css }
