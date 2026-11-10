@@ -1,5 +1,5 @@
 
-import { assertSafeConfig, resolveBindAddresses, type RemoteAccessConfig, type UserConfig } from './config.js'
+import { assertSafeConfig, resolveBindAddresses, type RemoteAccessConfig, type UserConfig, type WorkspaceGrantConfig } from './config.js'
 import { FrpTunnelProvider } from './tunnel/frp.js'
 import { CustomCommandTunnelProvider } from './tunnel/custom-command.js'
 import { adoptTunnel, hostedTunnel, releaseTunnel, shutdownTunnel, tunnelKey } from './tunnel/host.js'
@@ -72,7 +72,7 @@ export class RemoteAccessService extends TypertRemoteService {
     if (!connection) throw new Error('DSH Connection service is required to authenticate upstream browser requests.')
     const authenticatedUrl = () => connection.authenticatedUrl(`${this.config.target.protocol}://${this.config.target.host}:${this.config.target.port}/`)
     // The gateway outlives a configuration remount; only the addresses that changed rebind.
-    this.gateway = await reconcileGateway(this.config, passwordHash, authenticatedUrl, usersWithHashes.length > 0 ? usersWithHashes : undefined)
+    this.gateway = await reconcileGateway(this.config, passwordHash, authenticatedUrl, usersWithHashes.length > 0 ? usersWithHashes : undefined, this.config.workspaceGrants)
     try {
       this.tunnel = await adoptTunnel(tunnelKey(this.config), () => this.createTunnel())
       if (this.tunnel && startsWithDsh(this.config)) await this.tunnel.start()
@@ -120,7 +120,8 @@ export class RemoteAccessService extends TypertRemoteService {
     const secrets = objectOf(request?.secrets ?? {})
     const administratorConfigured = (await this.loadUsers()).some((user) => !!user.passwordHash)
     const submittedUsers = Array.isArray((submitted as { users?: unknown }).users) ? (submitted as { users: UserConfig[] }).users : this.config.users
-    const next = assertSafeConfig({ ...submitted, version: this.config.version, adminConfigured: administratorConfigured, users: submittedUsers })
+    const submittedGrants = Array.isArray((submitted as { workspaceGrants?: unknown }).workspaceGrants) ? (submitted as { workspaceGrants: WorkspaceGrantConfig[] }).workspaceGrants : this.config.workspaceGrants
+    const next = assertSafeConfig({ ...submitted, version: this.config.version, adminConfigured: administratorConfigured, users: submittedUsers, workspaceGrants: submittedGrants })
     const secretWrites: Array<[string | undefined, string | undefined]> = [
       [next.frp?.tokenSecretRef, optionalSecret(secrets.frpToken)],
       [next.frp?.stcpSecretRef, optionalSecret(secrets.stcpSecret)],
@@ -138,8 +139,19 @@ export class RemoteAccessService extends TypertRemoteService {
     return { saved: true, secretsUpdated: secretWrites.filter(([ref, value]) => ref && value).length }
   }
 
-  private async persistUsers(users: UserConfig[]): Promise<void> {
-    const next = assertSafeConfig({ ...this.config, users, version: this.config.version, adminConfigured: (await this.loadUsers()).some((user) => !!user.passwordHash) || users.length > 0 })
+  /** Persisted user rows for the users that currently exist (created ones included). */
+  private async currentUserConfigs(): Promise<UserConfig[]> {
+    const metas = this.gateway ? this.gateway.listUsers() : (await this.loadUsers()).map((user) => toUserMeta(user))
+    return metas.map((meta) => {
+      const persisted = this.config.users.find((item) => item.id === meta.id)
+      return persisted
+        ? { ...persisted, username: meta.username, role: meta.role, enabled: meta.enabled }
+        : { id: meta.id, username: meta.username, role: meta.role, enabled: meta.enabled, createdAt: meta.createdAt, passwordSecretRef: secretRefForUser(meta.id) }
+    })
+  }
+
+  private async persistUsers(users: UserConfig[], grants: WorkspaceGrantConfig[] = this.config.workspaceGrants): Promise<void> {
+    const next = assertSafeConfig({ ...this.config, users, workspaceGrants: grants, version: this.config.version, adminConfigured: (await this.loadUsers()).some((user) => !!user.passwordHash) || users.length > 0 })
     const editor = this.ctx.get('configEditor') as ConfigEditor | undefined
     if (!editor) return
     const entry = editor.entries().find((item) => item.options?.id === 'dsh-remote-access' || item.options?.name === '@dsh-community/dsh-remote-access')
@@ -176,6 +188,39 @@ export class RemoteAccessService extends TypertRemoteService {
     return result
   }
 
+  @Remote('listWorkspaceGrants')
+  async listWorkspaceGrants(): Promise<unknown> {
+    const grants = this.gateway?.listWorkspaceGrants() ?? this.config.workspaceGrants.map((grant) => ({ ...grant }))
+    const users = this.gateway ? this.gateway.listUsers() : (await this.loadUsers()).map((user) => toUserMeta(user))
+    return { grants, users }
+  }
+
+  /**
+   * Share one project with one or more users. The project is always assigned
+   * together with a session subset: assigning a bare session is not possible,
+   * and the caller may uncheck individual sessions (default: all of them).
+   */
+  @Remote('assignWorkspace')
+  async assignWorkspace(request: { workspaceId?: unknown, userIds?: unknown, sessionIds?: unknown }): Promise<unknown> {
+    const workspaceId = stringOf(request?.workspaceId, 'workspaceId')
+    const userIds = Array.isArray(request?.userIds) ? request!.userIds.filter((id): id is string => typeof id === 'string' && id.length > 0) : []
+    const sessionIds = Array.isArray(request?.sessionIds) ? request!.sessionIds.filter((id): id is string => typeof id === 'string' && id.length > 0) : []
+    if (userIds.length === 0) throw new Error('Select at least one user.')
+    if (this.gateway) this.gateway.assignWorkspace(workspaceId, userIds, sessionIds)
+    const grants = mergeGrants(this.config.workspaceGrants, workspaceId, userIds, sessionIds)
+    await this.persistUsers(await this.currentUserConfigs(), grants)
+    return { assigned: true, workspaceId, userIds, sessionIds }
+  }
+
+  @Remote('revokeWorkspace')
+  async revokeWorkspace(request: { workspaceId?: unknown, userId?: unknown }): Promise<unknown> {
+    const workspaceId = stringOf(request?.workspaceId, 'workspaceId')
+    const userId = typeof request?.userId === 'string' && request.userId ? request.userId : undefined
+    if (this.gateway) this.gateway.revokeWorkspace(workspaceId, userId)
+    const grants = this.config.workspaceGrants.filter((grant) => grant.workspaceId !== workspaceId || (userId !== undefined && grant.userId !== userId))
+    await this.persistUsers(await this.currentUserConfigs(), grants)
+    return { revoked: true }
+  }
   @Remote('discoverNetwork')
   async discoverNetwork(): Promise<unknown> {
     // Report exactly what the LAN listener would bind, so the UI cannot drift from the gateway.
@@ -416,4 +461,15 @@ export class RemoteAccessService extends TypertRemoteService {
     const users = await this.loadUsers()
     return users.find((user) => user.role === 'admin')?.passwordHash
   }
+}
+/** Fold one assignment into the persisted grant list (replacing that user's subset). */
+function mergeGrants(grants: readonly WorkspaceGrantConfig[], workspaceId: string, userIds: readonly string[], sessionIds: readonly string[]): WorkspaceGrantConfig[] {
+  const out = grants.map((grant) => ({ ...grant, sessionIds: [...grant.sessionIds] }))
+  for (const userId of userIds) {
+    const index = out.findIndex((grant) => grant.workspaceId === workspaceId && grant.userId === userId)
+    const next = { workspaceId, userId, sessionIds: [...sessionIds] }
+    if (index >= 0) out[index] = next
+    else out.push(next)
+  }
+  return out
 }
