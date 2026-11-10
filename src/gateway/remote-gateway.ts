@@ -5,7 +5,7 @@ import { URL } from 'node:url'
 import { resolveBindAddresses, type RemoteAccessConfig } from '../config.js'
 import { AuthService, normalizeAuthority } from '../security/auth.js'
 import type { UserMeta, UserRecord } from '../security/users.js'
-import { extractRequestSessionIds, extractSessionIdsFromJson, extractSessionIdsFromUrl, filterJsonForUser, tryParseJsonBody } from './session-access.js'
+import { MuxFilter, extractRequestSessionIds, extractSessionIdsFromJson, extractSessionIdsFromUrl, filterJsonForUser, tryParseJsonBody, type WorkspaceLike } from './session-access.js'
 import { effectiveAuthority, hostAllowed, originAllowed, proxyWriteAllowed, websocketOriginAllowed } from '../security/request-policy.js'
 import { loginPage } from './login-page.js'
 import { proxyHttp, bridgeWebSocket } from './proxy.js'
@@ -57,6 +57,34 @@ function authorityAliases(address: string, port: number): string[] {
 function closeServer(server: Server): Promise<void> {
   server.closeAllConnections()
   return new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+}
+
+/** Whether a request body names one of this plugin's administrator Remote methods. */
+function mentionsRemoteNamespace(value: unknown, depth = 0): boolean {
+  if (depth > 6 || value === null || value === undefined) return false
+  if (typeof value === 'string') return value.startsWith('dshRemoteAccess/') || value.startsWith('dshRemoteAccess.')
+  if (typeof value !== 'object') return false
+  if (Array.isArray(value)) return value.some((item) => mentionsRemoteNamespace(item, depth + 1))
+  return Object.entries(value as Record<string, unknown>).some(([key, child]) => key === 'method' && typeof child === 'string'
+    ? child.startsWith('dshRemoteAccess/') || child.startsWith('dshRemoteAccess.')
+    : mentionsRemoteNamespace(child, depth + 1))
+}
+
+/** A `workspace/create` response that actually created a new registration. */
+function workspaceCreateOf(value: unknown): WorkspaceLike | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  if (record.created !== true) return undefined
+  const workspace = record.workspace
+  if (!workspace || typeof workspace !== 'object' || Array.isArray(workspace)) return undefined
+  const view = workspace as Record<string, unknown>
+  if (typeof view.workspaceId !== 'string' || !view.workspaceId) return undefined
+  const sessionIds = Array.isArray(view.sessionIds) ? view.sessionIds.filter((id): id is string => typeof id === 'string') : []
+  return { workspaceId: view.workspaceId, sessionIds }
+}
+
+function isDeleted(value: unknown): boolean {
+  return !!value && typeof value === 'object' && !Array.isArray(value) && (value as Record<string, unknown>).deleted === true
 }
 
 export class RemoteGateway {
@@ -217,7 +245,9 @@ export class RemoteGateway {
     return meta
   }
   listSessionOwners(): Array<{ sessionId: string, ownerUserId: string }> { return this.auth.listSessionOwners() }
+  listWorkspaceOwners(): Array<{ workspaceId: string, ownerUserId: string }> { return this.auth.listWorkspaceOwners() }
   transferOwnership(sessionId: string, toUserId: string): void { this.auth.transferOwnership(sessionId, toUserId) }
+  transferWorkspaceOwnership(workspaceId: string, toUserId: string): void { this.auth.transferWorkspaceOwnership(workspaceId, toUserId) }
   isSessionVisible(user: { id: string, role: 'admin' | 'user' }, sessionId: string): boolean { return this.auth.isSessionVisible(user, sessionId) }
   /** Revoke one user's gateway sessions (every entry) and drop their upstream cookies. */
   revokeUserSessions(userId: string): void {
@@ -350,10 +380,14 @@ export class RemoteGateway {
     }
     if (pathname === '/_dsh_remote/session' && req.method === 'GET') {
       const session = this.auth.requireSession(req)
-      return this.json(res, session ? 200 : 401, session ? { csrfToken: session.csrfToken } : { error: 'Login required.' })
+      if (!session) return this.json(res, 401, { error: 'Login required.' })
+      const user = this.auth.userById(session.userId)
+      return this.json(res, 200, {
+        csrfToken: session.csrfToken,
+        user: user ? { id: user.id, username: user.username, role: user.role } : undefined,
+      })
     }
-    if (pathname === '/_dsh_remote/logout' && req.method === 'POST') {
-      if (!originAllowed(req, this.allowedAuthorities, this.config.trustedProxyCidrs, this.config.publicBaseUrl) || !this.auth.requireCsrf(req)) return this.json(res, 403, { error: 'CSRF check failed.' })
+    if (pathname === '/_dsh_remote/logout' && req.method === 'POST') {      if (!originAllowed(req, this.allowedAuthorities, this.config.trustedProxyCidrs, this.config.publicBaseUrl) || !this.auth.requireCsrf(req)) return this.json(res, 403, { error: 'CSRF check failed.' })
       const session = this.auth.requireSession(req)
       if (session) {
         this.sessionGenerations.set(session.id, (this.sessionGenerations.get(session.id) ?? 0) + 1)
@@ -387,10 +421,15 @@ export class RemoteGateway {
       // Read the body so ownership can be decided from its session ids; replay it upstream.
       const requestBody = await this.readBody(req)
       const parsedBody = tryParseJsonBody(requestBody)
+      // The settings page hides administrator controls from a subuser, but the
+      // Remote namespace must refuse them on the wire too: every dshRemoteAccess
+      // method reads or mutates gateway configuration and user accounts.
+      if (user.role !== 'admin' && mentionsRemoteNamespace(parsedBody)) return this.json(res, 403, { error: 'Forbidden.' })
       const requested = extractRequestSessionIds(url, parsedBody)
       for (const sessionId of requested) {
         if (!this.auth.isSessionVisible(user, sessionId)) return this.json(res, 403, { error: 'Forbidden.' })
       }
+      const endpoint = `${pathname.replace(/^\/api\//, '').replace(/\./g, '/')}`
       const mapJsonResponse = user.role === 'admin' ? undefined : (value: unknown) => {
         // A single new id in a response to a request that carried none claims it.
         if (requested.size === 0) {
@@ -400,7 +439,18 @@ export class RemoteGateway {
             if (!this.auth.sessionOwners.explicit(only)) this.auth.registerSessionOwner(only, user.id)
           }
         }
-        return filterJsonForUser(value, (id) => this.auth.isSessionVisible({ id: user.id, role: user.role }, id))
+        // A workspace the user just created belongs to the user; reusing a path
+        // that is already registered (`created: false`) keeps the original owner
+        // and is visible through the sessions both users add to it.
+        const created = workspaceCreateOf(value)
+        if (created && endpoint === 'workspace/create') this.auth.registerWorkspaceOwner(created.workspaceId, user.id)
+        if (endpoint === 'workspace/delete' && isDeleted(value)) {
+          const workspaceId = (parsedBody as { workspaceId?: unknown } | undefined)?.workspaceId
+          if (typeof workspaceId === 'string') this.auth.forgetWorkspace(workspaceId)
+        }
+        return filterJsonForUser(value, (id) => this.auth.isSessionVisible({ id: user.id, role: user.role }, id), {
+          isWorkspaceVisible: (workspace) => this.auth.isWorkspaceVisible({ id: user.id, role: user.role }, workspace.workspaceId, workspace.sessionIds),
+        })
       }
       proxyHttp(req, res, this.config.target, this.config.maxRequestBodyBytes, cookie, { requestBody, mapJsonResponse })
     } catch (error) {
@@ -448,17 +498,33 @@ export class RemoteGateway {
       if (!this.auth.sessions.find(session.id)) { socket.destroy(); return }
       if (this.authenticatedUrl && !cookie) { socket.destroy(); return }
       const authorizedAtOpen = new Set(handshaken)
-      bridgeWebSocket(socket, head, req, this.config.target, cookie, (data) => {
-        const text = Buffer.isBuffer(data) ? data.toString('utf8') : Array.isArray(data) ? Buffer.concat(data).toString('utf8') : String(data)
-        if (!text.trimStart().startsWith('{')) return true
-        try {
-          const parsed: unknown = JSON.parse(text)
-          for (const sessionId of extractSessionIdsFromJson(parsed)) {
-            if (authorizedAtOpen.has(sessionId)) continue
-            if (!this.auth.isSessionVisible(user, sessionId)) return false
-          }
-        } catch { return true }
-        return true
+      const muxFilter = user.role === 'admin' ? undefined : new MuxFilter({
+        isSessionVisible: (id) => this.auth.isSessionVisible({ id: user.id, role: user.role }, id),
+        isWorkspaceVisible: (workspace) => this.auth.isWorkspaceVisible({ id: user.id, role: user.role }, workspace.workspaceId, workspace.sessionIds),
+      })
+      bridgeWebSocket(socket, head, req, this.config.target, cookie, {
+        onClientMessage: (data) => {
+          const text = Buffer.isBuffer(data) ? data.toString('utf8') : Array.isArray(data) ? Buffer.concat(data).toString('utf8') : String(data)
+          if (!text.trimStart().startsWith('{')) return true
+          try {
+            const parsed: unknown = JSON.parse(text)
+            for (const sessionId of extractSessionIdsFromJson(parsed)) {
+              if (authorizedAtOpen.has(sessionId)) continue
+              if (!this.auth.isSessionVisible({ id: user.id, role: user.role }, sessionId)) return false
+            }
+            if (muxFilter) { muxFilter.noteClientMessage(parsed); muxFilter.noteStreamEnd(parsed) }
+          } catch { return true }
+          return true
+        },
+        onUpstreamMessage: muxFilter ? (data) => {
+          const text = Buffer.isBuffer(data) ? data.toString('utf8') : Array.isArray(data) ? Buffer.concat(data).toString('utf8') : String(data)
+          if (!text.trimStart().startsWith('{')) return undefined
+          try {
+            const parsed: unknown = JSON.parse(text)
+            const filtered = muxFilter.filterServerMessage(parsed)
+            return filtered === null ? null : JSON.stringify(filtered)
+          } catch { return undefined }
+        } : undefined,
       })
     }).catch(() => {
       if (!socket.destroyed) {
