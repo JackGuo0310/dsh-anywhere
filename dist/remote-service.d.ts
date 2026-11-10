@@ -21,6 +21,8 @@ export declare class RemoteAccessService extends TypertRemoteService {
     stop(): Promise<void>;
     status(): Promise<unknown>;
     saveConfig(request: FullConfigRequest): Promise<unknown>;
+    /** Persisted user rows for the users that currently exist (created ones included). */
+    private currentUserConfigs;
     private persistUsers;
     /**
      * Ticking "start with DSH" has to take effect on the save that ticks it, not at the next DSH
@@ -29,6 +31,21 @@ export declare class RemoteAccessService extends TypertRemoteService {
      */
     private startSavedTunnel;
     secretStatus(): Promise<unknown>;
+    listWorkspaceGrants(): Promise<unknown>;
+    /**
+     * Share one project with one or more users. The project is always assigned
+     * together with a session subset: assigning a bare session is not possible,
+     * and the caller may uncheck individual sessions (default: all of them).
+     */
+    assignWorkspace(request: {
+        workspaceId?: unknown;
+        userIds?: unknown;
+        sessionIds?: unknown;
+    }): Promise<unknown>;
+    revokeWorkspace(request: {
+        workspaceId?: unknown;
+        userId?: unknown;
+    }): Promise<unknown>;
     discoverNetwork(): Promise<unknown>;
     detectTailscale(): Promise<unknown>;
     startTunnel(): Promise<unknown>;

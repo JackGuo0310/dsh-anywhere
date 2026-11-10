@@ -72,6 +72,9 @@ let RemoteAccessService = (() => {
     let _status_decorators;
     let _saveConfig_decorators;
     let _secretStatus_decorators;
+    let _listWorkspaceGrants_decorators;
+    let _assignWorkspace_decorators;
+    let _revokeWorkspace_decorators;
     let _discoverNetwork_decorators;
     let _detectTailscale_decorators;
     let _startTunnel_decorators;
@@ -92,6 +95,9 @@ let RemoteAccessService = (() => {
             _status_decorators = [Remote('status')];
             _saveConfig_decorators = [Remote('saveCommonConfig')];
             _secretStatus_decorators = [Remote('secretStatus')];
+            _listWorkspaceGrants_decorators = [Remote('listWorkspaceGrants')];
+            _assignWorkspace_decorators = [Remote('assignWorkspace')];
+            _revokeWorkspace_decorators = [Remote('revokeWorkspace')];
             _discoverNetwork_decorators = [Remote('discoverNetwork')];
             _detectTailscale_decorators = [Remote('detectTailscale')];
             _startTunnel_decorators = [Remote('startTunnel')];
@@ -109,6 +115,9 @@ let RemoteAccessService = (() => {
             __esDecorate(this, null, _status_decorators, { kind: "method", name: "status", static: false, private: false, access: { has: obj => "status" in obj, get: obj => obj.status }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _saveConfig_decorators, { kind: "method", name: "saveConfig", static: false, private: false, access: { has: obj => "saveConfig" in obj, get: obj => obj.saveConfig }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _secretStatus_decorators, { kind: "method", name: "secretStatus", static: false, private: false, access: { has: obj => "secretStatus" in obj, get: obj => obj.secretStatus }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _listWorkspaceGrants_decorators, { kind: "method", name: "listWorkspaceGrants", static: false, private: false, access: { has: obj => "listWorkspaceGrants" in obj, get: obj => obj.listWorkspaceGrants }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _assignWorkspace_decorators, { kind: "method", name: "assignWorkspace", static: false, private: false, access: { has: obj => "assignWorkspace" in obj, get: obj => obj.assignWorkspace }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _revokeWorkspace_decorators, { kind: "method", name: "revokeWorkspace", static: false, private: false, access: { has: obj => "revokeWorkspace" in obj, get: obj => obj.revokeWorkspace }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _discoverNetwork_decorators, { kind: "method", name: "discoverNetwork", static: false, private: false, access: { has: obj => "discoverNetwork" in obj, get: obj => obj.discoverNetwork }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _detectTailscale_decorators, { kind: "method", name: "detectTailscale", static: false, private: false, access: { has: obj => "detectTailscale" in obj, get: obj => obj.detectTailscale }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _startTunnel_decorators, { kind: "method", name: "startTunnel", static: false, private: false, access: { has: obj => "startTunnel" in obj, get: obj => obj.startTunnel }, metadata: _metadata }, null, _instanceExtraInitializers);
@@ -140,7 +149,7 @@ let RemoteAccessService = (() => {
                 throw new Error('DSH Connection service is required to authenticate upstream browser requests.');
             const authenticatedUrl = () => connection.authenticatedUrl(`${this.config.target.protocol}://${this.config.target.host}:${this.config.target.port}/`);
             // The gateway outlives a configuration remount; only the addresses that changed rebind.
-            this.gateway = await reconcileGateway(this.config, passwordHash, authenticatedUrl, usersWithHashes.length > 0 ? usersWithHashes : undefined);
+            this.gateway = await reconcileGateway(this.config, passwordHash, authenticatedUrl, usersWithHashes.length > 0 ? usersWithHashes : undefined, this.config.workspaceGrants);
             try {
                 this.tunnel = await adoptTunnel(tunnelKey(this.config), () => this.createTunnel());
                 if (this.tunnel && startsWithDsh(this.config))
@@ -192,7 +201,8 @@ let RemoteAccessService = (() => {
             const secrets = objectOf(request?.secrets ?? {});
             const administratorConfigured = (await this.loadUsers()).some((user) => !!user.passwordHash);
             const submittedUsers = Array.isArray(submitted.users) ? submitted.users : this.config.users;
-            const next = assertSafeConfig({ ...submitted, version: this.config.version, adminConfigured: administratorConfigured, users: submittedUsers });
+            const submittedGrants = Array.isArray(submitted.workspaceGrants) ? submitted.workspaceGrants : this.config.workspaceGrants;
+            const next = assertSafeConfig({ ...submitted, version: this.config.version, adminConfigured: administratorConfigured, users: submittedUsers, workspaceGrants: submittedGrants });
             const secretWrites = [
                 [next.frp?.tokenSecretRef, optionalSecret(secrets.frpToken)],
                 [next.frp?.stcpSecretRef, optionalSecret(secrets.stcpSecret)],
@@ -213,8 +223,18 @@ let RemoteAccessService = (() => {
             await this.startSavedTunnel(next, token, stcpSecret);
             return { saved: true, secretsUpdated: secretWrites.filter(([ref, value]) => ref && value).length };
         }
-        async persistUsers(users) {
-            const next = assertSafeConfig({ ...this.config, users, version: this.config.version, adminConfigured: (await this.loadUsers()).some((user) => !!user.passwordHash) || users.length > 0 });
+        /** Persisted user rows for the users that currently exist (created ones included). */
+        async currentUserConfigs() {
+            const metas = this.gateway ? this.gateway.listUsers() : (await this.loadUsers()).map((user) => toUserMeta(user));
+            return metas.map((meta) => {
+                const persisted = this.config.users.find((item) => item.id === meta.id);
+                return persisted
+                    ? { ...persisted, username: meta.username, role: meta.role, enabled: meta.enabled }
+                    : { id: meta.id, username: meta.username, role: meta.role, enabled: meta.enabled, createdAt: meta.createdAt, passwordSecretRef: secretRefForUser(meta.id) };
+            });
+        }
+        async persistUsers(users, grants = this.config.workspaceGrants) {
+            const next = assertSafeConfig({ ...this.config, users, workspaceGrants: grants, version: this.config.version, adminConfigured: (await this.loadUsers()).some((user) => !!user.passwordHash) || users.length > 0 });
             const editor = this.ctx.get('configEditor');
             if (!editor)
                 return;
@@ -253,6 +273,37 @@ let RemoteAccessService = (() => {
             for (const [key, ref] of Object.entries(refs))
                 result[key] = ref ? await credentials.describe(ref) : { configured: false, writable: true };
             return result;
+        }
+        async listWorkspaceGrants() {
+            const grants = this.gateway?.listWorkspaceGrants() ?? this.config.workspaceGrants.map((grant) => ({ ...grant }));
+            const users = this.gateway ? this.gateway.listUsers() : (await this.loadUsers()).map((user) => toUserMeta(user));
+            return { grants, users };
+        }
+        /**
+         * Share one project with one or more users. The project is always assigned
+         * together with a session subset: assigning a bare session is not possible,
+         * and the caller may uncheck individual sessions (default: all of them).
+         */
+        async assignWorkspace(request) {
+            const workspaceId = stringOf(request?.workspaceId, 'workspaceId');
+            const userIds = Array.isArray(request?.userIds) ? request.userIds.filter((id) => typeof id === 'string' && id.length > 0) : [];
+            const sessionIds = Array.isArray(request?.sessionIds) ? request.sessionIds.filter((id) => typeof id === 'string' && id.length > 0) : [];
+            if (userIds.length === 0)
+                throw new Error('Select at least one user.');
+            if (this.gateway)
+                this.gateway.assignWorkspace(workspaceId, userIds, sessionIds);
+            const grants = mergeGrants(this.config.workspaceGrants, workspaceId, userIds, sessionIds);
+            await this.persistUsers(await this.currentUserConfigs(), grants);
+            return { assigned: true, workspaceId, userIds, sessionIds };
+        }
+        async revokeWorkspace(request) {
+            const workspaceId = stringOf(request?.workspaceId, 'workspaceId');
+            const userId = typeof request?.userId === 'string' && request.userId ? request.userId : undefined;
+            if (this.gateway)
+                this.gateway.revokeWorkspace(workspaceId, userId);
+            const grants = this.config.workspaceGrants.filter((grant) => grant.workspaceId !== workspaceId || (userId !== undefined && grant.userId !== userId));
+            await this.persistUsers(await this.currentUserConfigs(), grants);
+            return { revoked: true };
         }
         async discoverNetwork() {
             // Report exactly what the LAN listener would bind, so the UI cannot drift from the gateway.
@@ -490,4 +541,17 @@ let RemoteAccessService = (() => {
     };
 })();
 export { RemoteAccessService };
+/** Fold one assignment into the persisted grant list (replacing that user's subset). */
+function mergeGrants(grants, workspaceId, userIds, sessionIds) {
+    const out = grants.map((grant) => ({ ...grant, sessionIds: [...grant.sessionIds] }));
+    for (const userId of userIds) {
+        const index = out.findIndex((grant) => grant.workspaceId === workspaceId && grant.userId === userId);
+        const next = { workspaceId, userId, sessionIds: [...sessionIds] };
+        if (index >= 0)
+            out[index] = next;
+        else
+            out.push(next);
+    }
+    return out;
+}
 //# sourceMappingURL=remote-service.js.map

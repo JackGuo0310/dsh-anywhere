@@ -1,5 +1,8 @@
 import { type RemoteAccessConfig } from '../config.js';
 import type { UserMeta, UserRecord } from '../security/users.js';
+import type { WorkspaceGrantConfig } from '../config.js';
+/** One administrator assignment of a project (and a session subset) to a user. */
+export type WorkspaceGrant = WorkspaceGrantConfig;
 export declare class RemoteGateway {
     private config;
     private authenticatedUrl?;
@@ -16,14 +19,14 @@ export declare class RemoteGateway {
     private readonly pendingUpstreamSessions;
     private readonly sessionGenerations;
     private authEpoch;
-    constructor(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: (() => string) | undefined, users?: UserRecord[]);
+    constructor(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: (() => string) | undefined, users?: UserRecord[], grants?: WorkspaceGrant[]);
     start(): Promise<void>;
     /**
      * Adopt a new configuration without dropping unrelated connections. Existing listeners and
      * their live sockets stay up; only added addresses bind and only removed ones close. Sessions
      * survive, so saving settings does not log every browser out.
      */
-    reconfigure(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: () => string, users?: UserRecord[]): Promise<void>;
+    reconfigure(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: () => string, users?: UserRecord[], grants?: WorkspaceGrant[]): Promise<void>;
     /** Bind newly enabled addresses and release disabled ones, leaving everything else untouched. */
     private syncListeners;
     private release;
@@ -53,6 +56,13 @@ export declare class RemoteGateway {
     }>;
     transferOwnership(sessionId: string, toUserId: string): void;
     transferWorkspaceOwnership(workspaceId: string, toUserId: string): void;
+    listWorkspaceGrants(): Array<{
+        workspaceId: string;
+        userId: string;
+        sessionIds: string[];
+    }>;
+    assignWorkspace(workspaceId: string, userIds: readonly string[], sessionIds: readonly string[]): void;
+    revokeWorkspace(workspaceId: string, userId?: string): void;
     isSessionVisible(user: {
         id: string;
         role: 'admin' | 'user';

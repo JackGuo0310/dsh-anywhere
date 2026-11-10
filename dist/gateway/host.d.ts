@@ -1,6 +1,7 @@
 import type { RemoteAccessConfig } from '../config.js';
 import { RemoteGateway } from './remote-gateway.js';
 import type { UserRecord } from '../security/users.js';
+import type { WorkspaceGrant } from './remote-gateway.js';
 /**
  * Telling a remount apart from a real teardown needs both rules: when the Loader applies the
  * new configuration first, the disposal follows a very recent reconcile; when the disposal
@@ -13,7 +14,7 @@ export declare const hostTiming: {
     releaseGraceMs: number;
 };
 export declare function hostedGateway(): RemoteGateway | undefined;
-export declare function reconcileGateway(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: () => string, users?: UserRecord[]): Promise<RemoteGateway>;
+export declare function reconcileGateway(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: () => string, users?: UserRecord[], grants?: WorkspaceGrant[]): Promise<RemoteGateway>;
 /** Stop the gateway now: used when the gateway is switched off or fails to persist state. */
 export declare function shutdownGateway(): Promise<void>;
 /**

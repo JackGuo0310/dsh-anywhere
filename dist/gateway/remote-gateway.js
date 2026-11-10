@@ -66,6 +66,13 @@ function mentionsRemoteNamespace(value, depth = 0) {
         ? child.startsWith('dshRemoteAccess/') || child.startsWith('dshRemoteAccess.')
         : mentionsRemoteNamespace(child, depth + 1));
 }
+/** Build a DSH Remote error envelope so the browser shows a readable reason. */
+function rpcErrorEnvelope(body, code, message) {
+    const rpcId = body && typeof body === 'object' && !Array.isArray(body) && typeof body.rpcId === 'string'
+        ? body.rpcId
+        : 'unknown';
+    return { type: 'server-response', rpcId, result: { ok: false, error: { code, message, details: {} } } };
+}
 /** The workspace id of a `workspace/create` response, whatever its `created` flag. */
 function workspaceIdOf(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -99,7 +106,7 @@ export class RemoteGateway {
     pendingUpstreamSessions = new Map();
     sessionGenerations = new Map();
     authEpoch = 0;
-    constructor(config, passwordHash, authenticatedUrl, users) {
+    constructor(config, passwordHash, authenticatedUrl, users, grants = []) {
         this.config = config;
         this.authenticatedUrl = authenticatedUrl;
         this.auth = new AuthService({
@@ -108,6 +115,7 @@ export class RemoteGateway {
             sessionTtlMinutes: config.sessionTtlMinutes,
             trustedProxies: config.trustedProxyCidrs
         });
+        this.auth.syncWorkspaceGrants(grants);
     }
     async start() {
         if (this.servers.size)
@@ -125,7 +133,7 @@ export class RemoteGateway {
      * their live sockets stay up; only added addresses bind and only removed ones close. Sessions
      * survive, so saving settings does not log every browser out.
      */
-    async reconfigure(config, passwordHash, authenticatedUrl, users) {
+    async reconfigure(config, passwordHash, authenticatedUrl, users, grants) {
         const previous = this.config;
         this.config = config;
         this.authenticatedUrl = authenticatedUrl ?? this.authenticatedUrl;
@@ -259,6 +267,9 @@ export class RemoteGateway {
     listWorkspaceOwners() { return this.auth.listWorkspaceOwners(); }
     transferOwnership(sessionId, toUserId) { this.auth.transferOwnership(sessionId, toUserId); }
     transferWorkspaceOwnership(workspaceId, toUserId) { this.auth.transferWorkspaceOwnership(workspaceId, toUserId); }
+    listWorkspaceGrants() { return this.auth.listWorkspaceGrants(); }
+    assignWorkspace(workspaceId, userIds, sessionIds) { this.auth.assignWorkspace(workspaceId, userIds, sessionIds); }
+    revokeWorkspace(workspaceId, userId) { this.auth.revokeWorkspace(workspaceId, userId); }
     isSessionVisible(user, sessionId) { return this.auth.isSessionVisible(user, sessionId); }
     /** Revoke one user's gateway sessions (every entry) and drop their upstream cookies. */
     revokeUserSessions(userId) {
@@ -496,15 +507,16 @@ export class RemoteGateway {
                             this.auth.registerSessionOwner(only, user.id);
                     }
                 }
-                // A workspace the user just created belongs to the user; reusing a path
-                // that is already registered (`created: false`) keeps the original owner
-                // but still grants the adopting user a view of that shared project.
+                // A newly created workspace belongs to its creator. Reusing a path that
+                // is already registered (`created: false`) is only allowed when the
+                // administrator assigned that project to this user; otherwise the user
+                // is told to ask for an assignment instead of silently sharing it.
                 if (endpoint === 'workspace/create') {
                     const workspaceId = workspaceIdOf(value);
-                    if (workspaceId) {
-                        this.auth.grantWorkspaceView(workspaceId, user.id);
-                        if (workspaceCreatedOf(value))
-                            this.auth.registerWorkspaceOwner(workspaceId, user.id);
+                    if (workspaceId && workspaceCreatedOf(value))
+                        this.auth.registerWorkspaceOwner(workspaceId, user.id);
+                    if (workspaceId && !workspaceCreatedOf(value) && !this.auth.isWorkspaceVisible({ id: user.id, role: user.role }, workspaceId)) {
+                        return rpcErrorEnvelope(parsedBody, 'workspace/not-assigned', '该项目已存在且尚未分配给你，请联系管理员在「远程访问网关 → 项目分配」中把该项目分配给你。');
                     }
                 }
                 if (endpoint === 'workspace/delete' && isDeleted(value)) {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-export declare const CONFIG_VERSION: 2;
+export declare const CONFIG_VERSION: 3;
 export type TunnelKind = 'frp' | 'custom-command';
 /** Independent local listeners. They share one port number on different addresses. */
 export declare const listenerSchema: z.ZodObject<{
@@ -71,8 +71,22 @@ export declare const userConfigSchema: z.ZodObject<{
     enabled?: boolean | undefined;
     passwordSecretRef?: string | undefined;
 }>;
+export declare const workspaceGrantSchema: z.ZodObject<{
+    workspaceId: z.ZodString;
+    userId: z.ZodString;
+    /** Sessions inside the workspace shared with that user; empty = project only. */
+    sessionIds: z.ZodDefault<z.ZodArray<z.ZodString, "many">>;
+}, "strict", z.ZodTypeAny, {
+    workspaceId: string;
+    userId: string;
+    sessionIds: string[];
+}, {
+    workspaceId: string;
+    userId: string;
+    sessionIds?: string[] | undefined;
+}>;
 export declare const configSchema: z.ZodObject<{
-    version: z.ZodDefault<z.ZodLiteral<2>>;
+    version: z.ZodDefault<z.ZodLiteral<3>>;
     enabled: z.ZodDefault<z.ZodBoolean>;
     listenPort: z.ZodDefault<z.ZodNumber>;
     listeners: z.ZodDefault<z.ZodObject<{
@@ -129,6 +143,21 @@ export declare const configSchema: z.ZodObject<{
         role?: "admin" | "user" | undefined;
         enabled?: boolean | undefined;
         passwordSecretRef?: string | undefined;
+    }>, "many">>;
+    /** Administrator assignments of a project (and some of its sessions) to users. */
+    workspaceGrants: z.ZodDefault<z.ZodArray<z.ZodObject<{
+        workspaceId: z.ZodString;
+        userId: z.ZodString;
+        /** Sessions inside the workspace shared with that user; empty = project only. */
+        sessionIds: z.ZodDefault<z.ZodArray<z.ZodString, "many">>;
+    }, "strict", z.ZodTypeAny, {
+        workspaceId: string;
+        userId: string;
+        sessionIds: string[];
+    }, {
+        workspaceId: string;
+        userId: string;
+        sessionIds?: string[] | undefined;
     }>, "many">>;
     frp: z.ZodOptional<z.ZodObject<{
         executablePath: z.ZodOptional<z.ZodString>;
@@ -201,8 +230,13 @@ export declare const configSchema: z.ZodObject<{
         tailscale: boolean;
     };
     customCommandEnabled: boolean;
-    version: 2;
+    version: 3;
     adminConfigured: boolean;
+    workspaceGrants: {
+        workspaceId: string;
+        userId: string;
+        sessionIds: string[];
+    }[];
     publicBaseUrl?: string | undefined;
     adminPasswordSecretRef?: string | undefined;
     customCommand?: {
@@ -265,11 +299,17 @@ export declare const configSchema: z.ZodObject<{
         tailscale?: boolean | undefined;
     } | undefined;
     customCommandEnabled?: boolean | undefined;
-    version?: 2 | undefined;
+    version?: 3 | undefined;
     adminConfigured?: boolean | undefined;
+    workspaceGrants?: {
+        workspaceId: string;
+        userId: string;
+        sessionIds?: string[] | undefined;
+    }[] | undefined;
 }>;
 export type RemoteAccessConfig = z.infer<typeof configSchema>;
 export type UserConfig = z.infer<typeof userConfigSchema>;
+export type WorkspaceGrantConfig = z.infer<typeof workspaceGrantSchema>;
 export declare function isLoopbackHost(host: string): boolean;
 export declare function hasDirectListener(listeners: RemoteAccessConfig['listeners']): boolean;
 /** Tailscale hands out addresses from the 100.64.0.0/10 carrier-grade NAT range. */

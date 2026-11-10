@@ -20,8 +20,11 @@ export declare class AuthService {
     readonly sessionOwners: OwnershipStore;
     /** Workspaces follow sessions: a creator owns one until its sessions say otherwise. */
     readonly workspaceOwners: OwnershipStore;
-    /** Users who adopted an already-registered workspace by creating it at its path. */
-    private readonly workspaceViewers;
+    /**
+     * Administrator assignments: workspaceId -> userId -> session ids shared with
+     * that user. The workspace itself is visible even when no session is checked.
+     */
+    private readonly workspaceGrants;
     readonly sessions: SessionStore;
     private readonly ipLimiter;
     private readonly accountLimiter;
@@ -68,14 +71,27 @@ export declare class AuthService {
      * hidden instead of appearing empty.
      */
     isWorkspaceVisible(user: Pick<UserRecord, 'id' | 'role'>, workspaceId: string, sessionIds?: readonly string[]): boolean;
-    registerWorkspaceOwner(workspaceId: string, ownerUserId: string): void;
+    /** Whether an administrator shared this session with the user through a project. */
+    private hasSessionGrant;
     /**
-     * Let a user open a workspace it just created at a path someone else already
-     * registered: DSH reuses that registration, and the user asked for this exact
-     * directory, so the container is theirs to see even though the sessions in it
-     * stay filtered.
+     * Assign a workspace (and the checked subset of its sessions) to one or more
+     * users. Re-assigning replaces the previous session subset for those users;
+     * users not named in this call keep their existing assignment.
      */
-    grantWorkspaceView(workspaceId: string, userId: string): void;
+    assignWorkspace(workspaceId: string, userIds: readonly string[], sessionIds: readonly string[]): void;
+    revokeWorkspace(workspaceId: string, userId?: string): void;
+    listWorkspaceGrants(): Array<{
+        workspaceId: string;
+        userId: string;
+        sessionIds: string[];
+    }>;
+    /** Replace the persisted assignment set (used when a remount reconciles config). */
+    syncWorkspaceGrants(grants: readonly {
+        workspaceId: string;
+        userId: string;
+        sessionIds: readonly string[];
+    }[]): void;
+    registerWorkspaceOwner(workspaceId: string, ownerUserId: string): void;
     forgetWorkspace(workspaceId: string): void;
     transferWorkspaceOwnership(workspaceId: string, toUserId: string): void;
     listWorkspaceOwners(): Array<{

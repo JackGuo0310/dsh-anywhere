@@ -63,7 +63,7 @@ select.dra-input{appearance:auto}
 .dra-status[data-tone=success]{color:var(--dsw-alias-state-success-primary)}
 .dra-status[data-tone=error]{color:var(--dsw-alias-state-error-primary)}
 .dra-empty{margin:0;padding:16px 0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary)}
-.dra-owner{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
+.dra-row input[type=checkbox]{width:16px;height:16px;flex:none;accent-color:var(--dsw-alias-brand-primary)}\n.dra-owner{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
 `;
 function objectOf(value) { return value && typeof value === 'object' ? value : {}; }
 function text(value, fallback = '') { return typeof value === 'string' ? value : fallback; }
@@ -101,7 +101,7 @@ function validateForm(form, administratorConfigured, t) {
         return t('customCommandRequired');
     return undefined;
 }
-function SettingsSection({ t, call, React }) {
+function SettingsSection({ t, call, dshCall, React }) {
     const h = React.createElement;
     const [status, setStatus] = React.useState({});
     const [form, setForm] = React.useState({ ...defaults });
@@ -308,32 +308,45 @@ function SettingsSection({ t, call, React }) {
     // Administrator password
     h('section', { className: 'dra-group', key: 'password' }, h('h3', { className: 'dra-groupTitle' }, t(status.administratorConfigured ? 'changePasswordTitle' : 'initializePasswordTitle')), h('p', { className: 'dra-groupDesc' }, t(status.administratorConfigured ? 'changePasswordBody' : 'initializePasswordBody')), status.administratorConfigured ? h('div', { className: 'dra-field', key: 'current' }, h('label', { className: 'dra-label', htmlFor: 'dra-current-password' }, t('currentPassword')), passwordInput(currentPassword, setCurrentPassword, 'dra-current-password')) : null, h('div', { className: 'dra-field', key: 'new' }, h('label', { className: 'dra-label', htmlFor: 'dra-new-password' }, t('newPassword')), passwordInput(newPassword, setNewPassword, 'dra-new-password')), h('div', { className: 'dra-field', key: 'confirm' }, h('label', { className: 'dra-label', htmlFor: 'dra-confirm-password' }, t('confirmPassword')), passwordInput(confirmPassword, setConfirmPassword, 'dra-confirm-password')), h('div', { className: 'dra-actions', key: 'password-actions' }, button(status.administratorConfigured ? 'changePassword' : 'initializePassword', () => void changePassword(), { primary: true }), areaFeedback('password'))), 
     // Connections and sessions
-    h('section', { className: 'dra-group', key: 'tunnel' }, h('h3', { className: 'dra-groupTitle' }, t('tunnelTitle')), h('p', { className: 'dra-groupDesc' }, t('tunnelBody')), h('div', { className: 'dra-actions', key: 'tunnel-actions' }, button('startTunnel', () => void invoke('startTunnel'), { primary: true }), button('restartTunnel', () => void invoke('restartTunnel'), { outline: true }), button('revokeSessions', () => void invoke('revokeAllSessions'), { disabled: !!busy || !status.running }))), h(UsersSection, { t, call, React }), accountGroup);
+    h('section', { className: 'dra-group', key: 'tunnel' }, h('h3', { className: 'dra-groupTitle' }, t('tunnelTitle')), h('p', { className: 'dra-groupDesc' }, t('tunnelBody')), h('div', { className: 'dra-actions', key: 'tunnel-actions' }, button('startTunnel', () => void invoke('startTunnel'), { primary: true }), button('restartTunnel', () => void invoke('restartTunnel'), { outline: true }), button('revokeSessions', () => void invoke('revokeAllSessions'), { disabled: !!busy || !status.running }))), h(UsersSection, { t, call, dshCall, React }), accountGroup);
 }
-function UsersSection({ t, call, React }) {
+function UsersSection({ t, call, dshCall, React }) {
     const h = React.createElement;
     const [users, setUsers] = React.useState([]);
-    const [owners, setOwners] = React.useState([]);
+    const [workspaces, setWorkspaces] = React.useState([]);
+    const [grants, setGrants] = React.useState([]);
     const [busy, setBusy] = React.useState('');
     const [feedback, setFeedback] = React.useState(undefined);
     const [newUsername, setNewUsername] = React.useState('');
     const [newPassword, setNewPassword] = React.useState('');
     const [newRole, setNewRole] = React.useState('user');
     const [editPasswords, setEditPasswords] = React.useState({});
-    const [transferSessionId, setTransferSessionId] = React.useState('');
-    const [transferUser, setTransferUser] = React.useState('');
-    const load = React.useCallback(async () => { try {
-        const u = objectOf(await call('listUsers'));
-        setUsers(Array.isArray(u.users) ? u.users : []);
+    const [selectedWorkspace, setSelectedWorkspace] = React.useState('');
+    const [selectedUsers, setSelectedUsers] = React.useState({});
+    const [selectedSessions, setSelectedSessions] = React.useState({});
+    const load = React.useCallback(async () => {
         try {
-            const o = objectOf(await call('listSessionOwners'));
-            setOwners(Array.isArray(o.owners) ? o.owners : []);
+            const u = objectOf(await call('listUsers'));
+            setUsers(Array.isArray(u.users) ? u.users : []);
+        }
+        catch { /* keep previous list */ }
+        try {
+            const g = objectOf(await call('listWorkspaceGrants'));
+            setGrants(Array.isArray(g.grants) ? g.grants : []);
         }
         catch {
-            setOwners([]);
+            setGrants([]);
         }
-    }
-    catch { /* keep previous list */ } }, [call]);
+        try {
+            const listed = objectOf(await dshCall('workspace/list'));
+            setWorkspaces((Array.isArray(listed.items) ? listed.items : []).map((item) => ({
+                workspaceId: text(item.workspaceId), title: text(item.title) || text(item.path), path: text(item.path), sessionIds: Array.isArray(item.sessionIds) ? item.sessionIds : [],
+            })));
+        }
+        catch {
+            setWorkspaces([]);
+        }
+    }, [call, dshCall]);
     React.useEffect(() => { void load(); }, [load]);
     const run = React.useCallback(async (method, args, messageKey) => { setBusy(method); setFeedback(undefined); try {
         await call(method, args);
@@ -354,21 +367,44 @@ function UsersSection({ t, call, React }) {
         onClick,
     }, t(label));
     const field = (id, label, value, onChange, type = 'text', placeholder) => h('div', { className: 'dra-field', key: id }, h('label', { className: 'dra-label', htmlFor: id }, t(label)), h('input', { id, className: 'dra-input', type, placeholder, value, disabled: !!busy, onChange: (e) => onChange(e.target.value) }));
-    const select = (id, label, value, options, onChange) => h('div', { className: 'dra-field', key: id }, h('label', { className: 'dra-label', htmlFor: id }, t(label)), h('select', { id, className: 'dra-input', value, disabled: !!busy, onChange: (e) => onChange(e.target.value) }, ...options.map(([optionValue, labelKey]) => h('option', { value: optionValue, key: optionValue }, labelKey ? t(labelKey) : ''))));
     const selectRaw = (id, label, value, options, onChange) => h('div', { className: 'dra-field', key: id }, h('label', { className: 'dra-label', htmlFor: id }, t(label)), h('select', { id, className: 'dra-input', value, disabled: !!busy, onChange: (e) => onChange(e.target.value) }, ...options.map(([optionValue, optionLabel]) => h('option', { value: optionValue, key: optionValue }, optionLabel))));
+    const checkboxRow = (key, label, checked, onToggle, description) => h('label', { className: 'dra-row', key, htmlFor: `dra-${key}` }, h('input', { id: `dra-${key}`, type: 'checkbox', checked, disabled: !!busy, onChange: onToggle }), h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, label), description ? h('p', { className: 'dra-desc' }, description) : null));
     const userRow = (user) => h('div', { className: 'dra-row', key: user.id }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, user.username), h('p', { className: 'dra-desc' }, `${user.role === 'admin' ? t('roleAdmin') : t('roleUser')} · ${user.enabled ? t('enabledLabel') : t('disabledLabel')}`)), h('div', { className: 'dra-control' }, h('input', {
         id: `dra-user-password-${user.id}`, className: 'dra-input dra-inputSm', type: 'password', autoComplete: 'new-password',
         placeholder: t('newPassword'), value: editPasswords[user.id] ?? '', disabled: !!busy,
         onChange: (e) => setEdit(user.id, e.target.value),
-    }), button('savePassword', () => void run('setUserPassword', { request: { userId: user.id, newPassword: editPasswords[user.id] } }, 'passwordChanged'), { small: true, outline: true, disabled: !!busy || !editPasswords[user.id] || editPasswords[user.id].length < 10, key: `pw-${user.id}` }), button(user.enabled ? 'disableUser' : 'enableUser', () => void run('setUserEnabled', { request: { userId: user.id, enabled: !user.enabled } }, 'userUpdated'), { small: true, key: `en-${user.id}` }), button('deleteUser', () => void run('deleteUser', { request: { userId: user.id } }, 'userDeleted'), { small: true, key: `del-${user.id}` })));
-    const ownerRow = (owner) => h('div', { className: 'dra-row', key: owner.sessionId }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, owner.sessionId), h('p', { className: 'dra-desc' }, users.find((user) => user.id === owner.ownerUserId)?.username ?? owner.ownerUserId)));
-    return h('section', { className: 'dra-group', key: 'users' }, h('h3', { className: 'dra-groupTitle' }, t('usersTitle')), h('p', { className: 'dra-groupDesc' }, t('usersBody')), field('dra-new-username', 'username', newUsername, setNewUsername, 'text', 'alice'), field('dra-new-user-password', 'newPassword', newPassword, setNewPassword, 'password'), select('dra-new-user-role', 'role', newRole, [['user', 'roleUser'], ['admin', 'roleAdmin']], setNewRole), h('div', { className: 'dra-actions', key: 'create-user' }, button('createUser', () => void (async () => { await run('createUser', { request: { username: newUsername.trim(), password: newPassword, role: newRole } }, 'userCreated'); setNewUsername(''); setNewPassword(''); })(), { primary: true, disabled: !!busy || !newUsername.trim() || newPassword.length < 10 }), feedback ? h('p', { className: 'dra-status', 'data-tone': feedback.tone, role: feedback.tone === 'error' ? 'alert' : 'status' }, feedback.message) : null), h('div', { className: 'dra-row', key: 'user-list-title' }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, t('userListTitle')))), ...(users.length ? users.map(userRow) : [h('p', { className: 'dra-empty', key: 'no-users' }, t('userListEmpty'))]), h('div', { className: 'dra-row', key: 'owners-title' }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, t('sessionOwnersTitle')))), field('dra-transfer-session', 'sessionId', transferSessionId, setTransferSessionId), selectRaw('dra-transfer-user', 'transferTo', transferUser, [['', ''], ...users.map((user) => [user.id, user.username])], setTransferUser), h('div', { className: 'dra-actions', key: 'transfer' }, button('transferOwnership', () => void run('transferOwnership', { request: { sessionId: transferSessionId.trim(), toUserId: transferUser } }, 'ownershipTransferred'), { primary: true, disabled: !!busy || !transferSessionId.trim() || !transferUser })), ...(owners.length ? owners.map(ownerRow) : [h('p', { className: 'dra-empty', key: 'no-owners' }, t('ownersEmpty'))]));
+    }), button('savePassword', () => void run('setUserPassword', { request: { userId: user.id, newPassword: editPasswords[user.id] } }, 'passwordChanged'), { small: true, outline: true, disabled: !!busy || !editPasswords[user.id] || editPasswords[user.id].length < 10, key: `pw-${user.id}` }), button(user.enabled ? 'disableUser' : 'enableUser', () => void run('setUserEnabled', { request: { userId: user.id, enabled: !user.enabled } }, 'userUpdated'), { small: true, key: `en-${user.id}` }), button('deleteUser', () => void run('deleteUser', { request: { userId: user.id } }, 'userDeleted'), { small: true, key: 'del-' + user.id })));
+    const current = workspaces.find((workspace) => workspace.workspaceId === selectedWorkspace);
+    const chooseWorkspace = (workspaceId) => {
+        setSelectedWorkspace(workspaceId);
+        const workspace = workspaces.find((item) => item.workspaceId === workspaceId);
+        // Default: share every session in the project; the administrator unchecks exceptions.
+        const sessions = {};
+        for (const sessionId of workspace?.sessionIds ?? [])
+            sessions[sessionId] = true;
+        setSelectedSessions(sessions);
+    };
+    const grantRow = (grant) => {
+        const workspace = workspaces.find((item) => item.workspaceId === grant.workspaceId);
+        return h('div', { className: 'dra-row', key: `${grant.workspaceId}:${grant.userId}` }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, workspace?.title ?? grant.workspaceId), h('p', { className: 'dra-desc' }, `${t('assignTo')} ${users.find((user) => user.id === grant.userId)?.username ?? grant.userId} · ${grant.sessionIds.length ? t('sessionsSharedCount').replace('{count}', String(grant.sessionIds.length)) : t('projectOnly')}`)), h('div', { className: 'dra-control' }, button('revokeAssignment', () => void run('revokeWorkspace', { request: { workspaceId: grant.workspaceId, userId: grant.userId } }, 'workspaceRevoked'), { small: true, key: `revoke-${grant.workspaceId}-${grant.userId}` })));
+    };
+    return h('section', { className: 'dra-group', key: 'users' }, h('h3', { className: 'dra-groupTitle' }, t('usersTitle')), h('p', { className: 'dra-groupDesc' }, t('usersBody')), field('dra-new-username', 'username', newUsername, setNewUsername, 'text', 'alice'), field('dra-new-user-password', 'newPassword', newPassword, setNewPassword, 'password'), selectRaw('dra-new-user-role', 'role', newRole, [['user', t('roleUser')], ['admin', t('roleAdmin')]], setNewRole), h('div', { className: 'dra-actions', key: 'create-user' }, button('createUser', () => void (async () => { await run('createUser', { request: { username: newUsername.trim(), password: newPassword, role: newRole } }, 'userCreated'); setNewUsername(''); setNewPassword(''); })(), { primary: true, disabled: !!busy || !newUsername.trim() || newPassword.length < 10 }), feedback ? h('p', { className: 'dra-status', 'data-tone': feedback.tone, role: feedback.tone === 'error' ? 'alert' : 'status' }, feedback.message) : null), h('div', { className: 'dra-row', key: 'user-list-title' }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, t('userListTitle')))), ...(users.length ? users.map(userRow) : [h('p', { className: 'dra-empty', key: 'no-users' }, t('userListEmpty'))]), 
+    // Project assignment: a session is never shared on its own, it always
+    // travels with its project; all sessions start checked and can be unchecked.
+    h('div', { className: 'dra-row', key: 'grants-title' }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, t('workspaceAssignmentTitle')))), h('p', { className: 'dra-groupDesc', key: 'grants-desc' }, t('workspaceAssignmentBody')), workspaces.length
+        ? selectRaw('dra-grant-workspace', 'project', selectedWorkspace, [['', ''], ...workspaces.map((workspace) => [workspace.workspaceId, `${workspace.title} · ${workspace.path}`])], chooseWorkspace)
+        : h('p', { className: 'dra-empty', key: 'no-workspaces' }, t('noWorkspaces')), current ? h('div', { className: 'dra-row', key: 'grant-users-title' }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, t('assignTo')))) : null, ...(current ? users.map((user) => checkboxRow(`grant-user-${user.id}`, user.username, selectedUsers[user.id] === true, () => setSelectedUsers((previous) => ({ ...previous, [user.id]: !previous[user.id] })))) : []), current && current.sessionIds.length ? h('div', { className: 'dra-row', key: 'grant-sessions-title' }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, t('sessionsToShare')))) : null, ...(current ? current.sessionIds.map((sessionId) => checkboxRow(`grant-session-${sessionId}`, sessionId, selectedSessions[sessionId] !== false, () => setSelectedSessions((previous) => ({ ...previous, [sessionId]: previous[sessionId] === false })))) : []), current ? h('div', { className: 'dra-actions', key: 'assign' }, button('assignWorkspace', () => {
+        const userIds = users.filter((user) => selectedUsers[user.id] === true).map((user) => user.id);
+        const sessionIds = current.sessionIds.filter((sessionId) => selectedSessions[sessionId] !== false);
+        void run('assignWorkspace', { request: { workspaceId: current.workspaceId, userIds, sessionIds } }, 'workspaceAssigned');
+    }, { primary: true, disabled: !!busy || users.every((user) => selectedUsers[user.id] !== true) })) : null, ...(grants.length ? grants.map(grantRow) : [h('p', { className: 'dra-empty', key: 'no-grants' }, t('noGrants'))]));
 }
-async function callRemoteHost(ctx, method, args = {}) { const result = await ctx.connection.rpc.call('/api', `${remoteNamespace}/${method}`, { args }); if (result.ok)
-    return result.value; throw new Error(result.error?.message ?? `Remote call ${method} failed.`); }
+async function callRemoteHost(ctx, method, args = {}) { return callDshHost(ctx, `${remoteNamespace}/${method}`, args); }
+async function callDshHost(ctx, endpoint, args = {}) { const result = await ctx.connection.rpc.call('/api', endpoint, { args }); if (result.ok)
+    return result.value; throw new Error(result.error?.message ?? `Remote call ${endpoint} failed.`); }
 function insertStyles() { if (typeof document === 'undefined' || !document.head)
     return; const existing = document.head.querySelector('style[data-dsh-remote-access-styles]'); if (existing)
     return; const style = document.createElement('style'); style.dataset.dshRemoteAccessStyles = ''; style.textContent = css; document.head.append(style); return () => style.remove(); }
-export function createClientModule(React) { return { inject: ['slots', 'locale', 'connection'], apply(ctx) { ctx.effect(() => insertStyles()); ctx.effect(() => ctx.locale.register(localeNamespace, dictionaries)); const t = ctx.locale.bind(localeNamespace); const call = (method, args) => callRemoteHost(ctx, method, args ?? {}); ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: sectionId, order: 80, label: () => t('title'), inject: () => ({ t, call, React }) }, SettingsSection))); } }; }
+export function createClientModule(React) { return { inject: ['slots', 'locale', 'connection'], apply(ctx) { ctx.effect(() => insertStyles()); ctx.effect(() => ctx.locale.register(localeNamespace, dictionaries)); const t = ctx.locale.bind(localeNamespace); const call = (method, args) => callRemoteHost(ctx, method, args ?? {}); const dshCall = (method, args) => callDshHost(ctx, method, args ?? {}); ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: sectionId, order: 80, label: () => t('title'), inject: () => ({ t, call, dshCall, React }) }, SettingsSection))); } }; }
 export const clientModule = { packageId, sectionId, css };
 //# sourceMappingURL=client-module.js.map

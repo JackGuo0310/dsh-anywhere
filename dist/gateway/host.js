@@ -19,15 +19,15 @@ function cancelPendingShutdown() {
     pendingShutdown = undefined;
 }
 export function hostedGateway() { return hosted?.gateway; }
-export async function reconcileGateway(config, passwordHash, authenticatedUrl, users) {
+export async function reconcileGateway(config, passwordHash, authenticatedUrl, users, grants) {
     // A re-apply cancels any teardown the disposal that preceded it had scheduled.
     cancelPendingShutdown();
     if (hosted) {
         hosted.reconciledAt = Date.now();
-        await hosted.gateway.reconfigure(config, passwordHash, authenticatedUrl, users);
+        await hosted.gateway.reconfigure(config, passwordHash, authenticatedUrl, users, grants);
         return hosted.gateway;
     }
-    const gateway = new RemoteGateway(config, passwordHash, authenticatedUrl, users);
+    const gateway = new RemoteGateway(config, passwordHash, authenticatedUrl, users, grants);
     await gateway.start();
     hosted = { gateway, reconciledAt: Date.now() };
     return gateway;
