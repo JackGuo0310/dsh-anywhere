@@ -105,6 +105,8 @@ function validateForm(form: FormState, administratorConfigured: boolean, t: Tran
   return undefined
 }
 
+type Identity = { username: string, role: 'admin' | 'user', csrfToken: string }
+
 function SettingsSection({ t, call, React }: { t: Translator, call: HostCall, React: ReactLike }) {
   const h = React.createElement
   const [status, setStatus] = React.useState<Record<string, any>>({})
@@ -115,6 +117,36 @@ function SettingsSection({ t, call, React }: { t: Translator, call: HostCall, Re
   const [currentPassword, setCurrentPassword] = React.useState('')
   const [newPassword, setNewPassword] = React.useState('')
   const [confirmPassword, setConfirmPassword] = React.useState('')
+  // undefined = still asking the gateway who this browser is; 'local' = opened on the
+  // loopback DSH port directly, where the whole process belongs to one operator.
+  const [identity, setIdentity] = React.useState<Identity | 'local' | undefined>(undefined)
+  React.useEffect(() => {
+    void (async () => {
+      try {
+        const response = await fetch('/_dsh_remote/session', { credentials: 'same-origin' })
+        if (!response.ok) { setIdentity('local'); return }
+        const body = objectOf(await response.json())
+        const user = objectOf(body.user)
+        setIdentity({ username: text(user.username, 'admin'), role: user.role === 'user' ? 'user' : 'admin', csrfToken: text(body.csrfToken) })
+      } catch { setIdentity('local') }
+    })()
+  }, [])
+  const isAdmin = identity === 'local' || (!!identity && identity.role === 'admin')
+  const logout = React.useCallback(async () => {
+    setFeedbackArea('account'); setBusy('logout'); setFeedback(undefined)
+    try {
+      let csrfToken = identity && identity !== 'local' ? identity.csrfToken : ''
+      // A local operator has no gateway cookie, so sign-out only exists behind the gateway.
+      if (!csrfToken) {
+        const session = await fetch('/_dsh_remote/session', { credentials: 'same-origin' })
+        if (session.ok) csrfToken = text(objectOf(await session.json()).csrfToken)
+      }
+      if (!csrfToken) { setFeedback({ tone: 'error', message: t('logoutUnavailable') }); return }
+      const response = await fetch('/_dsh_remote/logout', { method: 'POST', credentials: 'same-origin', headers: { 'x-csrf-token': csrfToken } })
+      if (response.ok) { window.location.replace('/_dsh_remote/login'); return }
+      setFeedback({ tone: 'error', message: t('logoutUnavailable') })
+    } catch { setFeedback({ tone: 'error', message: t('logoutUnavailable') }) } finally { setBusy('') }
+  }, [identity, t])
   const set = (key: string, value: string | boolean) => setForm((previous) => ({ ...previous, [key]: value }))
   const populate = (value: Record<string, any>) => {
     const c = objectOf(value.configured), target = objectOf(c.target), frp = objectOf(c.frp), command = objectOf(c.customCommand), listeners = objectOf(c.listeners)
@@ -122,7 +154,7 @@ function SettingsSection({ t, call, React }: { t: Translator, call: HostCall, Re
     setForm((previous) => ({ ...previous, enabled: c.enabled === true, local: listeners.local === true, lan: listeners.lan === true, tailscale: listeners.tailscale === true, tunnelEnabled: c.tunnelEnabled === true, listenPort: String(c.listenPort ?? 4173), targetHost: text(target.host, '127.0.0.1'), targetPort: String(target.port ?? 3080), targetProtocol: text(target.protocol, 'http'), publicBaseUrl: text(c.publicBaseUrl), trustedProxyCidrs: Array.isArray(c.trustedProxyCidrs) ? c.trustedProxyCidrs.join('\n') : '', sessionTtlMinutes: String(c.sessionTtlMinutes ?? 1440), maxRequestBodyBytes: String(c.maxRequestBodyBytes ?? 52428800), adminPasswordSecretRef: text(c.adminPasswordSecretRef, 'DSH_REMOTE_ADMIN_HASH'), tunnelProvider: c.frp ? 'frp' : c.customCommandEnabled ? 'custom' : 'none', frpExecutablePath: text(frp.executablePath), frpServerAddress: text(frp.serverAddress), frpServerPort: String(frp.serverPort ?? 7000), frpAuthMethod: text(frp.authMethod, 'token'), frpTokenSecretRef: text(frp.tokenSecretRef, 'DSH_REMOTE_FRP_TOKEN'), frpStcpSecretRef: text(frp.stcpSecretRef, 'DSH_REMOTE_FRP_STCP_SECRET'), frpTransport: text(frp.transport, 'https'), frpCustomDomain: text(frp.customDomain), frpTlsEnabled: frp.tlsEnabled !== false, frpStartWithDsh: frp.startWithDsh === true, customCommand: text(command.command), customArgs: Array.isArray(command.args) ? command.args.join('\n') : '' }))
   }
   const invoke = React.useCallback(async (method: string) => { setFeedbackArea(method === 'discoverNetwork' ? 'lan' : method === 'detectTailscale' ? 'tailscale' : 'overview'); setBusy(method); setFeedback(undefined); try { const value = objectOf(await call(method)); if (method === 'status') populate(value); else if (method === 'discoverNetwork') { const addresses = Array.isArray(value.lanIpv4) ? value.lanIpv4.join('、') : ''; setFeedback({ tone: 'success', message: addresses ? `${t('lanFound')} ${addresses}:${String(value.gatewayPort ?? '')}` : t('lanNotFound') }) } else if (method === 'detectTailscale') { const details = [value.magicDnsName, ...(value.ipv4 ?? []), ...(value.ipv6 ?? [])].filter(Boolean).join(' · '); setFeedback({ tone: value.connected ? 'success' : 'error', message: value.installed === false ? t('tailscaleNotInstalled') : value.connected === false ? t('tailscaleDisconnected') : `${t('tailscaleFound')} ${details}` }) } else { setFeedback({ tone: 'success', message: t(method === 'revokeAllSessions' ? 'sessionsRevoked' : method === 'restartTunnel' ? 'tunnelRestarted' : 'tunnelStarted') }) } } catch (error) { setFeedback({ tone: 'error', message: error instanceof Error ? error.message : String(error) }) } finally { setBusy('') } }, [call, t])
-  React.useEffect(() => { void invoke('status') }, [invoke])
+  React.useEffect(() => { if (isAdmin) void invoke('status') }, [invoke, isAdmin])
   const save = React.useCallback(async () => { setFeedbackArea('save'); const validationError = validateForm(form, !!status.administratorConfigured, t); if (validationError) { setFeedback({ tone: 'error', message: validationError }); return } setBusy('saveConfig'); setFeedback(undefined); try { const tunnelProvider = String(form.tunnelProvider); const frp = tunnelProvider === 'frp' ? { executablePath: form.frpExecutablePath, serverAddress: form.frpServerAddress, serverPort: Number(form.frpServerPort), authMethod: form.frpAuthMethod, tokenSecretRef: form.frpAuthMethod === 'token' ? form.frpTokenSecretRef : undefined, stcpSecretRef: form.frpTransport === 'stcp' ? form.frpStcpSecretRef : undefined, transport: form.frpTransport, customDomain: form.frpTransport === 'stcp' ? undefined : form.frpCustomDomain, tlsEnabled: form.frpTlsEnabled, startWithDsh: form.frpStartWithDsh } : undefined; const config = { enabled: form.enabled, listeners: { local: form.local === true, lan: form.lan === true, tailscale: form.tailscale === true }, tunnelEnabled: form.tunnelEnabled === true, listenPort: Number(form.listenPort), target: { host: form.targetHost, port: Number(form.targetPort), protocol: form.targetProtocol }, publicBaseUrl: form.publicBaseUrl || undefined, trustedProxyCidrs: String(form.trustedProxyCidrs).split(/\r?\n|,/).map((v) => v.trim()).filter(Boolean), sessionTtlMinutes: Number(form.sessionTtlMinutes), maxRequestBodyBytes: Number(form.maxRequestBodyBytes), adminPasswordSecretRef: form.adminPasswordSecretRef, frp, customCommandEnabled: tunnelProvider === 'custom', customCommand: tunnelProvider === 'custom' ? { command: form.customCommand, args: String(form.customArgs).split(/\r?\n/).filter(Boolean) } : undefined }; await call('saveCommonConfig', { request: { config, secrets: { frpToken: form.frpToken, stcpSecret: form.frpStcpSecret } } }); setFeedback({ tone: 'success', message: t('configurationSaved') }); try { populate(objectOf(await call('status'))) } catch { setStatus((previous) => ({ ...previous, configured: config, running: config.enabled })) } } catch (error) { setFeedback({ tone: 'error', message: error instanceof Error ? error.message : String(error) }) } finally { setBusy('') } }, [call, form, status.administratorConfigured, t])
   const changePassword = React.useCallback(async () => { if (newPassword.length < 10 || newPassword !== confirmPassword) { setFeedbackArea('password'); setFeedback({ tone: 'error', message: t(newPassword.length < 10 ? 'passwordTooShort' : 'passwordMismatch') }); return } setFeedbackArea('password'); setBusy('password'); setFeedback(undefined); try { await call('changePassword', { request: { currentPassword, newPassword } }); setCurrentPassword(''); setNewPassword(''); setConfirmPassword(''); setFeedback({ tone: 'success', message: t(status.administratorConfigured ? 'passwordChanged' : 'passwordInitialized') }); populate(objectOf(await call('status'))) } catch (error) { setFeedback({ tone: 'error', message: error instanceof Error ? error.message : String(error) }) } finally { setBusy('') } }, [call, confirmPassword, currentPassword, newPassword, status.administratorConfigured, t])
 
@@ -189,6 +221,26 @@ function SettingsSection({ t, call, React }: { t: Translator, call: HostCall, Re
     if (state === 'failed') return t('tunnelFailed')
     return state || String(tunnel.id ?? '')
   }
+  const identityName = identity === 'local' ? t('localOperator') : identity ? `${identity.username} · ${identity.role === 'admin' ? t('roleAdmin') : t('roleUser')}` : ''
+  const accountGroup = h('section', { className: 'dra-group', key: 'account' },
+    h('h3', { className: 'dra-groupTitle' }, t('accountTitle')),
+    row('signedInAs', null, h('span', { className: 'dra-value' }, identityName)),
+    h('div', { className: 'dra-actions', key: 'account-actions' },
+      identity === 'local' ? null : button('logout', () => void logout(), { outline: true }),
+      areaFeedback('account')))
+
+  // Identity is still loading: render nothing actionable so a subuser never sees
+  // the administrator controls for a frame.
+  if (identity === undefined) return h('main', { className: 'dra-page' }, h('p', { className: 'dra-intro' }, t('working')))
+
+  // A subuser has nothing to configure here: every setting below belongs to the
+  // administrator, so the page shows only the account row and sign-out.
+  if (!isAdmin) return h('main', { className: 'dra-page' },
+    h('div', { className: 'dra-headingRow' },
+      h('h2', { className: 'dra-heading' }, t('title')),
+      h('span', { className: 'dra-tag', title: `@dsh-community/dsh-remote-access v${pluginVersion}` }, `v${pluginVersion}`)),
+    h('p', { className: 'dra-intro' }, t('subuserNote')),
+    accountGroup)
 
   return h('main', { className: 'dra-page' },
     h('div', { className: 'dra-headingRow' },
@@ -270,7 +322,8 @@ function SettingsSection({ t, call, React }: { t: Translator, call: HostCall, Re
         button('restartTunnel', () => void invoke('restartTunnel'), { outline: true }),
         button('revokeSessions', () => void invoke('revokeAllSessions'), { disabled: !!busy || !status.running }))),
 
-    h(UsersSection, { t, call, React }))
+    h(UsersSection, { t, call, React }),
+    accountGroup)
 }
 
 type UserMeta = { id: string, username: string, role: string, enabled: boolean, createdAt: string }
