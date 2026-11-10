@@ -113,6 +113,8 @@ export class RemoteGateway {
   private readonly upstreamSessions = new Map<string, string>()
   private readonly pendingUpstreamSessions = new Map<string, Promise<string>>()
   private readonly sessionGenerations = new Map<string, number>()
+  /** Live upgraded sockets per gateway user, so an access change can force a fresh baseline. */
+  private readonly userSockets = new Map<string, Set<import('node:stream').Duplex>>()
   private authEpoch = 0
 
   constructor(private config: RemoteAccessConfig, passwordHash?: string, private authenticatedUrl?: () => string, users?: UserRecord[], grants: WorkspaceGrant[] = []) {
@@ -263,8 +265,24 @@ export class RemoteGateway {
   transferOwnership(sessionId: string, toUserId: string): void { this.auth.transferOwnership(sessionId, toUserId) }
   transferWorkspaceOwnership(workspaceId: string, toUserId: string): void { this.auth.transferWorkspaceOwnership(workspaceId, toUserId) }
   listWorkspaceGrants(): Array<{ workspaceId: string, userId: string, sessionIds: string[] }> { return this.auth.listWorkspaceGrants() }
-  assignWorkspace(workspaceId: string, userIds: readonly string[], sessionIds: readonly string[]): void { this.auth.assignWorkspace(workspaceId, userIds, sessionIds) }
-  revokeWorkspace(workspaceId: string, userId?: string): void { this.auth.revokeWorkspace(workspaceId, userId) }
+  assignWorkspace(workspaceId: string, userIds: readonly string[], sessionIds: readonly string[]): void {
+    this.auth.assignWorkspace(workspaceId, userIds, sessionIds)
+    // The Host pushes no workspace change for an assignment, so drop the affected
+    // users' streams; their client reconnects and rebuilds a filtered baseline.
+    for (const userId of userIds) this.closeUserSockets(userId)
+  }
+  revokeWorkspace(workspaceId: string, userId?: string): void {
+    this.auth.revokeWorkspace(workspaceId, userId)
+    const affected = userId ? [userId] : this.auth.listUsers().map((user) => user.id)
+    for (const id of affected) this.closeUserSockets(id)
+  }
+  /** Force a user's Remote mux streams to reconnect (used after access changes). */
+  closeUserSockets(userId: string): void {
+    const sockets = this.userSockets.get(userId)
+    if (!sockets) return
+    this.userSockets.delete(userId)
+    for (const socket of sockets) socket.destroy()
+  }
   isSessionVisible(user: { id: string, role: 'admin' | 'user' }, sessionId: string): boolean { return this.auth.isSessionVisible(user, sessionId) }
   /** Revoke one user's gateway sessions (every entry) and drop their upstream cookies. */
   revokeUserSessions(userId: string): void {
@@ -522,6 +540,13 @@ export class RemoteGateway {
       if (!this.auth.sessions.find(session.id)) { socket.destroy(); return }
       if (this.authenticatedUrl && !cookie) { socket.destroy(); return }
       const authorizedAtOpen = new Set(handshaken)
+      const owned = this.userSockets.get(user.id) ?? new Set<import('node:stream').Duplex>()
+      owned.add(socket)
+      this.userSockets.set(user.id, owned)
+      socket.once('close', () => {
+        owned.delete(socket)
+        if (owned.size === 0) this.userSockets.delete(user.id)
+      })
       const muxFilter = user.role === 'admin' ? undefined : new MuxFilter({
         isSessionVisible: (id) => this.auth.isSessionVisible({ id: user.id, role: user.role }, id),
         isWorkspaceVisible: (workspace) => this.auth.isWorkspaceVisible({ id: user.id, role: user.role }, workspace.workspaceId, workspace.sessionIds),

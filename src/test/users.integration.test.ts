@@ -574,3 +574,34 @@ test('host RPC: user CRUD and ownership transfer never expose hashes', async () 
     await new Promise<void>((resolve) => upstream.close(() => resolve()))
   }
 })
+test('an assignment drops the affected user streams so the sidebar rebuilds', async () => {
+  const upstream = createServer()
+  const mux = new WebSocketServer({ server: upstream })
+  mux.on('connection', (socket) => socket.on('message', () => undefined))
+  const upstreamPort = await listen(upstream)
+  const probe = createServer()
+  const gatewayPort = await listen(probe)
+  await new Promise<void>((resolve) => probe.close(() => resolve()))
+  const gateway = new RemoteGateway(config(upstreamPort, gatewayPort), await hashPassword('correct horse battery staple'))
+  await gateway.start()
+  const base = `http://127.0.0.1:${gatewayPort}`
+  try {
+    await gateway.createUser({ username: 'alice', password: 'alice-password-1', role: 'user' })
+    const aliceId = gateway.listUsers().find((user) => user.username === 'alice')!.id
+    const alice = await loginAs(base, 'alice', 'alice-password-1')
+    const socket = await new Promise<WebSocket>((resolve, reject) => {
+      const opened = new WebSocket(`ws://127.0.0.1:${gatewayPort}/api/remote.mux`, { headers: { cookie: alice.cookie, origin: base } })
+      opened.once('open', () => resolve(opened))
+      opened.once('error', reject)
+    })
+    // The bridge registers the socket right after the handshake, so give it a
+    // tick before the assignment; a real assignment always happens much later.
+    await new Promise<void>((resolve) => setTimeout(resolve, 300))
+    const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()))
+    gateway.assignWorkspace('ws-1', [aliceId], [])
+    await closed
+  } finally {
+    await gateway.stop()
+    await new Promise<void>((resolve) => upstream.close(() => resolve()))
+  }
+})

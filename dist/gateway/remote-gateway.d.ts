@@ -18,6 +18,8 @@ export declare class RemoteGateway {
     private readonly upstreamSessions;
     private readonly pendingUpstreamSessions;
     private readonly sessionGenerations;
+    /** Live upgraded sockets per gateway user, so an access change can force a fresh baseline. */
+    private readonly userSockets;
     private authEpoch;
     constructor(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: (() => string) | undefined, users?: UserRecord[], grants?: WorkspaceGrant[]);
     start(): Promise<void>;
@@ -63,6 +65,8 @@ export declare class RemoteGateway {
     }>;
     assignWorkspace(workspaceId: string, userIds: readonly string[], sessionIds: readonly string[]): void;
     revokeWorkspace(workspaceId: string, userId?: string): void;
+    /** Force a user's Remote mux streams to reconnect (used after access changes). */
+    closeUserSockets(userId: string): void;
     isSessionVisible(user: {
         id: string;
         role: 'admin' | 'user';

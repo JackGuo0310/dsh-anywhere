@@ -105,6 +105,8 @@ export class RemoteGateway {
     upstreamSessions = new Map();
     pendingUpstreamSessions = new Map();
     sessionGenerations = new Map();
+    /** Live upgraded sockets per gateway user, so an access change can force a fresh baseline. */
+    userSockets = new Map();
     authEpoch = 0;
     constructor(config, passwordHash, authenticatedUrl, users, grants = []) {
         this.config = config;
@@ -268,8 +270,28 @@ export class RemoteGateway {
     transferOwnership(sessionId, toUserId) { this.auth.transferOwnership(sessionId, toUserId); }
     transferWorkspaceOwnership(workspaceId, toUserId) { this.auth.transferWorkspaceOwnership(workspaceId, toUserId); }
     listWorkspaceGrants() { return this.auth.listWorkspaceGrants(); }
-    assignWorkspace(workspaceId, userIds, sessionIds) { this.auth.assignWorkspace(workspaceId, userIds, sessionIds); }
-    revokeWorkspace(workspaceId, userId) { this.auth.revokeWorkspace(workspaceId, userId); }
+    assignWorkspace(workspaceId, userIds, sessionIds) {
+        this.auth.assignWorkspace(workspaceId, userIds, sessionIds);
+        // The Host pushes no workspace change for an assignment, so drop the affected
+        // users' streams; their client reconnects and rebuilds a filtered baseline.
+        for (const userId of userIds)
+            this.closeUserSockets(userId);
+    }
+    revokeWorkspace(workspaceId, userId) {
+        this.auth.revokeWorkspace(workspaceId, userId);
+        const affected = userId ? [userId] : this.auth.listUsers().map((user) => user.id);
+        for (const id of affected)
+            this.closeUserSockets(id);
+    }
+    /** Force a user's Remote mux streams to reconnect (used after access changes). */
+    closeUserSockets(userId) {
+        const sockets = this.userSockets.get(userId);
+        if (!sockets)
+            return;
+        this.userSockets.delete(userId);
+        for (const socket of sockets)
+            socket.destroy();
+    }
     isSessionVisible(user, sessionId) { return this.auth.isSessionVisible(user, sessionId); }
     /** Revoke one user's gateway sessions (every entry) and drop their upstream cookies. */
     revokeUserSessions(userId) {
@@ -586,6 +608,14 @@ export class RemoteGateway {
                 return;
             }
             const authorizedAtOpen = new Set(handshaken);
+            const owned = this.userSockets.get(user.id) ?? new Set();
+            owned.add(socket);
+            this.userSockets.set(user.id, owned);
+            socket.once('close', () => {
+                owned.delete(socket);
+                if (owned.size === 0)
+                    this.userSockets.delete(user.id);
+            });
             const muxFilter = user.role === 'admin' ? undefined : new MuxFilter({
                 isSessionVisible: (id) => this.auth.isSessionVisible({ id: user.id, role: user.role }, id),
                 isWorkspaceVisible: (workspace) => this.auth.isWorkspaceVisible({ id: user.id, role: user.role }, workspace.workspaceId, workspace.sessionIds),
