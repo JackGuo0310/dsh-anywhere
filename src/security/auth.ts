@@ -4,7 +4,7 @@ import { SlidingWindowRateLimiter } from './rate-limit.js'
 import { effectiveAuthority, parseCookies, remoteClientIp } from './request-policy.js'
 import { SessionStore } from './session-store.js'
 import {
-  ADMIN_USER_ID, ADMIN_USERNAME, SessionOwnerStore, assertUserListValid, toUserMeta, uniqueUserId,
+  ADMIN_USER_ID, ADMIN_USERNAME, OwnershipStore, SessionOwnerStore, assertUserListValid, toUserMeta, uniqueUserId,
   type UserMeta, type UserRecord,
 } from './users.js'
 
@@ -30,6 +30,8 @@ export class AuthService {
   private readonly users = new Map<string, UserRecord>()
   private readonly byUsername = new Map<string, string>()
   readonly sessionOwners = new SessionOwnerStore(() => this.adminUser()?.id ?? ADMIN_USER_ID)
+  /** Workspaces follow sessions: a creator owns one until its sessions say otherwise. */
+  readonly workspaceOwners = new OwnershipStore(() => this.adminUser()?.id ?? ADMIN_USER_ID)
   readonly sessions = new SessionStore()
   private readonly ipLimiter = new SlidingWindowRateLimiter()
   private readonly accountLimiter = new SlidingWindowRateLimiter()
@@ -173,7 +175,10 @@ export class AuthService {
       throw new Error('At least one administrator user is required.')
     }
     const admin = this.adminUser()
-    if (admin && admin.id !== userId) this.sessionOwners.reassign(userId, admin.id)
+    if (admin && admin.id !== userId) {
+      this.sessionOwners.reassign(userId, admin.id)
+      this.workspaceOwners.reassign(userId, admin.id)
+    }
     this.sessions.revokeByUser(userId)
     this.byUsername.delete(user.username.toLowerCase())
     this.users.delete(userId)
@@ -195,7 +200,32 @@ export class AuthService {
 
   transferOwnership(sessionId: string, toUserId: string): void { this.registerSessionOwner(sessionId, toUserId) }
 
-  listSessionOwners(): Array<{ sessionId: string, ownerUserId: string }> { return this.sessionOwners.list() }
+  listSessionOwners(): Array<{ sessionId: string, ownerUserId: string }> { return this.sessionOwners.list().map((entry) => ({ sessionId: entry.id, ownerUserId: entry.ownerUserId })) }
+
+  /**
+   * Whether this user may see a workspace. Admins see everything; a subuser
+   * sees a workspace it created, or one that still holds at least one of its
+   * own sessions. A workspace whose sessions all belong to someone else is
+   * hidden instead of appearing empty.
+   */
+  isWorkspaceVisible(user: Pick<UserRecord, 'id' | 'role'>, workspaceId: string, sessionIds: readonly string[] = []): boolean {
+    if (user.role === 'admin') return true
+    if (this.workspaceOwners.explicit(workspaceId) === user.id) return true
+    return sessionIds.some((sessionId) => this.isSessionVisible(user, sessionId))
+  }
+
+  registerWorkspaceOwner(workspaceId: string, ownerUserId: string): void {
+    if (!this.users.has(ownerUserId)) throw new Error('Owner user not found.')
+    this.workspaceOwners.set(workspaceId, ownerUserId)
+  }
+
+  forgetWorkspace(workspaceId: string): void { this.workspaceOwners.delete(workspaceId) }
+
+  transferWorkspaceOwnership(workspaceId: string, toUserId: string): void { this.registerWorkspaceOwner(workspaceId, toUserId) }
+
+  listWorkspaceOwners(): Array<{ workspaceId: string, ownerUserId: string }> {
+    return this.workspaceOwners.list().map((entry) => ({ workspaceId: entry.id, ownerUserId: entry.ownerUserId }))
+  }
 
   /** The entry a request arrived on, or undefined when its Host is not one of them. */
   entryAuthority(req: IncomingMessage): string | undefined {
