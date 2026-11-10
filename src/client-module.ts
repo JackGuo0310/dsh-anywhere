@@ -79,7 +79,7 @@ select.dra-input{appearance:auto}
 .dra-status[data-tone=success]{color:var(--dsw-alias-state-success-primary)}
 .dra-status[data-tone=error]{color:var(--dsw-alias-state-error-primary)}
 .dra-empty{margin:0;padding:16px 0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary)}
-.dra-owner{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
+.dra-row input[type=checkbox]{width:16px;height:16px;flex:none;accent-color:var(--dsw-alias-brand-primary)}\n.dra-owner{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
 `
 
 function objectOf(value: unknown): Record<string, any> { return value && typeof value === 'object' ? value as Record<string, any> : {} }
@@ -107,7 +107,7 @@ function validateForm(form: FormState, administratorConfigured: boolean, t: Tran
 
 type Identity = { username: string, role: 'admin' | 'user', csrfToken: string }
 
-function SettingsSection({ t, call, React }: { t: Translator, call: HostCall, React: ReactLike }) {
+function SettingsSection({ t, call, dshCall, React }: { t: Translator, call: HostCall, dshCall: HostCall, React: ReactLike }) {
   const h = React.createElement
   const [status, setStatus] = React.useState<Record<string, any>>({})
   const [form, setForm] = React.useState<FormState>({ ...defaults })
@@ -322,24 +322,37 @@ function SettingsSection({ t, call, React }: { t: Translator, call: HostCall, Re
         button('restartTunnel', () => void invoke('restartTunnel'), { outline: true }),
         button('revokeSessions', () => void invoke('revokeAllSessions'), { disabled: !!busy || !status.running }))),
 
-    h(UsersSection, { t, call, React }),
+    h(UsersSection, { t, call, dshCall, React }),
     accountGroup)
 }
 
 type UserMeta = { id: string, username: string, role: string, enabled: boolean, createdAt: string }
-function UsersSection({ t, call, React }: { t: Translator, call: HostCall, React: ReactLike }) {
+type WorkspaceRow = { workspaceId: string, title: string, path: string, sessionIds: string[] }
+type WorkspaceGrantRow = { workspaceId: string, userId: string, sessionIds: string[] }
+function UsersSection({ t, call, dshCall, React }: { t: Translator, call: HostCall, dshCall: HostCall, React: ReactLike }) {
   const h = React.createElement
   const [users, setUsers] = React.useState<UserMeta[]>([])
-  const [owners, setOwners] = React.useState<Array<{ sessionId: string, ownerUserId: string }>>([])
+  const [workspaces, setWorkspaces] = React.useState<WorkspaceRow[]>([])
+  const [grants, setGrants] = React.useState<WorkspaceGrantRow[]>([])
   const [busy, setBusy] = React.useState('')
   const [feedback, setFeedback] = React.useState<Feedback>(undefined)
   const [newUsername, setNewUsername] = React.useState('')
   const [newPassword, setNewPassword] = React.useState('')
   const [newRole, setNewRole] = React.useState('user')
   const [editPasswords, setEditPasswords] = React.useState<Record<string, string>>({})
-  const [transferSessionId, setTransferSessionId] = React.useState('')
-  const [transferUser, setTransferUser] = React.useState('')
-  const load = React.useCallback(async () => { try { const u = objectOf(await call('listUsers')); setUsers(Array.isArray(u.users) ? u.users : []); try { const o = objectOf(await call('listSessionOwners')); setOwners(Array.isArray(o.owners) ? o.owners : []) } catch { setOwners([]) } } catch { /* keep previous list */ } }, [call])
+  const [selectedWorkspace, setSelectedWorkspace] = React.useState('')
+  const [selectedUsers, setSelectedUsers] = React.useState<Record<string, boolean>>({})
+  const [selectedSessions, setSelectedSessions] = React.useState<Record<string, boolean>>({})
+  const load = React.useCallback(async () => {
+    try { const u = objectOf(await call('listUsers')); setUsers(Array.isArray(u.users) ? u.users : []) } catch { /* keep previous list */ }
+    try { const g = objectOf(await call('listWorkspaceGrants')); setGrants(Array.isArray(g.grants) ? g.grants : []) } catch { setGrants([]) }
+    try {
+      const listed = objectOf(await dshCall('workspace/list'))
+      setWorkspaces((Array.isArray(listed.items) ? listed.items : []).map((item: any) => ({
+        workspaceId: text(item.workspaceId), title: text(item.title) || text(item.path), path: text(item.path), sessionIds: Array.isArray(item.sessionIds) ? item.sessionIds : [],
+      })))
+    } catch { setWorkspaces([]) }
+  }, [call, dshCall])
   React.useEffect(() => { void load() }, [load])
   const run = React.useCallback(async (method: string, args: unknown, messageKey: string) => { setBusy(method); setFeedback(undefined); try { await call(method, args); setFeedback({ tone: 'success', message: t(messageKey) }); await load() } catch (error) { setFeedback({ tone: 'error', message: error instanceof Error ? error.message : String(error) }) } finally { setBusy('') } }, [call, load, t])
   const setEdit = (id: string, value: string) => setEditPasswords((previous) => ({ ...previous, [id]: value }))
@@ -352,14 +365,15 @@ function UsersSection({ t, call, React }: { t: Translator, call: HostCall, React
   const field = (id: string, label: string, value: string, onChange: (next: string) => void, type = 'text', placeholder?: string) => h('div', { className: 'dra-field', key: id },
     h('label', { className: 'dra-label', htmlFor: id }, t(label)),
     h('input', { id, className: 'dra-input', type, placeholder, value, disabled: !!busy, onChange: (e: any) => onChange(e.target.value) }))
-  const select = (id: string, label: string, value: string, options: Array<[string, string]>, onChange: (next: string) => void) => h('div', { className: 'dra-field', key: id },
-    h('label', { className: 'dra-label', htmlFor: id }, t(label)),
-    h('select', { id, className: 'dra-input', value, disabled: !!busy, onChange: (e: any) => onChange(e.target.value) },
-      ...options.map(([optionValue, labelKey]) => h('option', { value: optionValue, key: optionValue }, labelKey ? t(labelKey) : ''))))
   const selectRaw = (id: string, label: string, value: string, options: Array<[string, string]>, onChange: (next: string) => void) => h('div', { className: 'dra-field', key: id },
     h('label', { className: 'dra-label', htmlFor: id }, t(label)),
     h('select', { id, className: 'dra-input', value, disabled: !!busy, onChange: (e: any) => onChange(e.target.value) },
       ...options.map(([optionValue, optionLabel]) => h('option', { value: optionValue, key: optionValue }, optionLabel))))
+  const checkboxRow = (key: string, label: string, checked: boolean, onToggle: () => void, description?: string) => h('label', { className: 'dra-row', key, htmlFor: `dra-${key}` },
+    h('input', { id: `dra-${key}`, type: 'checkbox', checked, disabled: !!busy, onChange: onToggle }),
+    h('div', { className: 'dra-rowText' },
+      h('span', { className: 'dra-title' }, label),
+      description ? h('p', { className: 'dra-desc' }, description) : null))
   const userRow = (user: UserMeta) => h('div', { className: 'dra-row', key: user.id },
     h('div', { className: 'dra-rowText' },
       h('span', { className: 'dra-title' }, user.username),
@@ -372,31 +386,59 @@ function UsersSection({ t, call, React }: { t: Translator, call: HostCall, React
       }),
       button('savePassword', () => void run('setUserPassword', { request: { userId: user.id, newPassword: editPasswords[user.id] } }, 'passwordChanged'), { small: true, outline: true, disabled: !!busy || !editPasswords[user.id] || editPasswords[user.id].length < 10, key: `pw-${user.id}` }),
       button(user.enabled ? 'disableUser' : 'enableUser', () => void run('setUserEnabled', { request: { userId: user.id, enabled: !user.enabled } }, 'userUpdated'), { small: true, key: `en-${user.id}` }),
-      button('deleteUser', () => void run('deleteUser', { request: { userId: user.id } }, 'userDeleted'), { small: true, key: `del-${user.id}` })))
-  const ownerRow = (owner: { sessionId: string, ownerUserId: string }) => h('div', { className: 'dra-row', key: owner.sessionId },
-    h('div', { className: 'dra-rowText' },
-      h('span', { className: 'dra-title' }, owner.sessionId),
-      h('p', { className: 'dra-desc' }, users.find((user) => user.id === owner.ownerUserId)?.username ?? owner.ownerUserId)))
+      button('deleteUser', () => void run('deleteUser', { request: { userId: user.id } }, 'userDeleted'), { small: true, key: 'del-' + user.id })))
+  const current = workspaces.find((workspace) => workspace.workspaceId === selectedWorkspace)
+  const chooseWorkspace = (workspaceId: string) => {
+    setSelectedWorkspace(workspaceId)
+    const workspace = workspaces.find((item) => item.workspaceId === workspaceId)
+    // Default: share every session in the project; the administrator unchecks exceptions.
+    const sessions: Record<string, boolean> = {}
+    for (const sessionId of workspace?.sessionIds ?? []) sessions[sessionId] = true
+    setSelectedSessions(sessions)
+  }
+  const grantRow = (grant: WorkspaceGrantRow) => {
+    const workspace = workspaces.find((item) => item.workspaceId === grant.workspaceId)
+    return h('div', { className: 'dra-row', key: `${grant.workspaceId}:${grant.userId}` },
+      h('div', { className: 'dra-rowText' },
+        h('span', { className: 'dra-title' }, workspace?.title ?? grant.workspaceId),
+        h('p', { className: 'dra-desc' }, `${t('assignTo')} ${users.find((user) => user.id === grant.userId)?.username ?? grant.userId} · ${grant.sessionIds.length ? t('sessionsSharedCount').replace('{count}', String(grant.sessionIds.length)) : t('projectOnly')}`)),
+      h('div', { className: 'dra-control' },
+        button('revokeAssignment', () => void run('revokeWorkspace', { request: { workspaceId: grant.workspaceId, userId: grant.userId } }, 'workspaceRevoked'), { small: true, key: `revoke-${grant.workspaceId}-${grant.userId}` })))
+  }
   return h('section', { className: 'dra-group', key: 'users' },
     h('h3', { className: 'dra-groupTitle' }, t('usersTitle')),
     h('p', { className: 'dra-groupDesc' }, t('usersBody')),
     field('dra-new-username', 'username', newUsername, setNewUsername, 'text', 'alice'),
     field('dra-new-user-password', 'newPassword', newPassword, setNewPassword, 'password'),
-    select('dra-new-user-role', 'role', newRole, [['user', 'roleUser'], ['admin', 'roleAdmin']], setNewRole),
+    selectRaw('dra-new-user-role', 'role', newRole, [['user', t('roleUser')], ['admin', t('roleAdmin')]], setNewRole),
     h('div', { className: 'dra-actions', key: 'create-user' },
       button('createUser', () => void (async () => { await run('createUser', { request: { username: newUsername.trim(), password: newPassword, role: newRole } }, 'userCreated'); setNewUsername(''); setNewPassword('') })(), { primary: true, disabled: !!busy || !newUsername.trim() || newPassword.length < 10 }),
       feedback ? h('p', { className: 'dra-status', 'data-tone': feedback.tone, role: feedback.tone === 'error' ? 'alert' : 'status' }, feedback.message) : null),
     h('div', { className: 'dra-row', key: 'user-list-title' }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, t('userListTitle')))),
     ...(users.length ? users.map(userRow) : [h('p', { className: 'dra-empty', key: 'no-users' }, t('userListEmpty'))]),
-    h('div', { className: 'dra-row', key: 'owners-title' }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, t('sessionOwnersTitle')))),
-    field('dra-transfer-session', 'sessionId', transferSessionId, setTransferSessionId),
-    selectRaw('dra-transfer-user', 'transferTo', transferUser, [['', ''], ...users.map((user) => [user.id, user.username] as [string, string])], setTransferUser),
-    h('div', { className: 'dra-actions', key: 'transfer' },
-      button('transferOwnership', () => void run('transferOwnership', { request: { sessionId: transferSessionId.trim(), toUserId: transferUser } }, 'ownershipTransferred'), { primary: true, disabled: !!busy || !transferSessionId.trim() || !transferUser })),
-    ...(owners.length ? owners.map(ownerRow) : [h('p', { className: 'dra-empty', key: 'no-owners' }, t('ownersEmpty'))]))
+
+    // Project assignment: a session is never shared on its own, it always
+    // travels with its project; all sessions start checked and can be unchecked.
+    h('div', { className: 'dra-row', key: 'grants-title' }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, t('workspaceAssignmentTitle')))),
+    h('p', { className: 'dra-groupDesc', key: 'grants-desc' }, t('workspaceAssignmentBody')),
+    workspaces.length
+      ? selectRaw('dra-grant-workspace', 'project', selectedWorkspace, [['', ''], ...workspaces.map((workspace) => [workspace.workspaceId, `${workspace.title} · ${workspace.path}`] as [string, string])], chooseWorkspace)
+      : h('p', { className: 'dra-empty', key: 'no-workspaces' }, t('noWorkspaces')),
+    current ? h('div', { className: 'dra-row', key: 'grant-users-title' }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, t('assignTo')))) : null,
+    ...(current ? users.map((user) => checkboxRow(`grant-user-${user.id}`, user.username, selectedUsers[user.id] === true, () => setSelectedUsers((previous) => ({ ...previous, [user.id]: !previous[user.id] })))) : []),
+    current && current.sessionIds.length ? h('div', { className: 'dra-row', key: 'grant-sessions-title' }, h('div', { className: 'dra-rowText' }, h('span', { className: 'dra-title' }, t('sessionsToShare')))) : null,
+    ...(current ? current.sessionIds.map((sessionId) => checkboxRow(`grant-session-${sessionId}`, sessionId, selectedSessions[sessionId] !== false, () => setSelectedSessions((previous) => ({ ...previous, [sessionId]: previous[sessionId] === false })))) : []),
+    current ? h('div', { className: 'dra-actions', key: 'assign' },
+      button('assignWorkspace', () => {
+        const userIds = users.filter((user) => selectedUsers[user.id] === true).map((user) => user.id)
+        const sessionIds = current.sessionIds.filter((sessionId) => selectedSessions[sessionId] !== false)
+        void run('assignWorkspace', { request: { workspaceId: current.workspaceId, userIds, sessionIds } }, 'workspaceAssigned')
+      }, { primary: true, disabled: !!busy || users.every((user) => selectedUsers[user.id] !== true) })) : null,
+    ...(grants.length ? grants.map(grantRow) : [h('p', { className: 'dra-empty', key: 'no-grants' }, t('noGrants'))]))
 }
 
-async function callRemoteHost(ctx: ClientContext, method: string, args: Record<string, unknown> = {}): Promise<unknown> { const result = await ctx.connection.rpc.call('/api', `${remoteNamespace}/${method}`, { args }); if (result.ok) return result.value; throw new Error(result.error?.message ?? `Remote call ${method} failed.`) }
+async function callRemoteHost(ctx: ClientContext, method: string, args: Record<string, unknown> = {}): Promise<unknown> { return callDshHost(ctx, `${remoteNamespace}/${method}`, args) }
+async function callDshHost(ctx: ClientContext, endpoint: string, args: Record<string, unknown> = {}): Promise<unknown> { const result = await ctx.connection.rpc.call('/api', endpoint, { args }); if (result.ok) return result.value; throw new Error(result.error?.message ?? `Remote call ${endpoint} failed.`) }
 function insertStyles(): (() => void) | void { if (typeof document === 'undefined' || !document.head) return; const existing = document.head.querySelector('style[data-dsh-remote-access-styles]'); if (existing) return; const style = document.createElement('style'); style.dataset.dshRemoteAccessStyles=''; style.textContent=css; document.head.append(style); return () => style.remove() }
-export function createClientModule(React: ReactLike) { return { inject: ['slots','locale','connection'], apply(ctx: ClientContext) { ctx.effect(() => insertStyles()); ctx.effect(() => ctx.locale.register(localeNamespace,dictionaries)); const t=ctx.locale.bind(localeNamespace); const call:HostCall=(method,args)=>callRemoteHost(ctx,method,(args as Record<string,unknown>|undefined)??{}); ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({name:'settings.section',id:sectionId,order:80,label:()=>t('title'),inject:()=>({t,call,React})},SettingsSection))) } } }
+export function createClientModule(React: ReactLike) { return { inject: ['slots','locale','connection'], apply(ctx: ClientContext) { ctx.effect(() => insertStyles()); ctx.effect(() => ctx.locale.register(localeNamespace,dictionaries)); const t=ctx.locale.bind(localeNamespace); const call:HostCall=(method,args)=>callRemoteHost(ctx,method,(args as Record<string,unknown>|undefined)??{}); const dshCall:HostCall=(method,args)=>callDshHost(ctx,method,(args as Record<string,unknown>|undefined)??{}); ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({name:'settings.section',id:sectionId,order:80,label:()=>t('title'),inject:()=>({t,call,dshCall,React})},SettingsSection))) } } }
 export const clientModule = { packageId, sectionId, css }
