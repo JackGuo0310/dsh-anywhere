@@ -19,6 +19,8 @@ export class AuthService {
     sessionOwners = new SessionOwnerStore(() => this.adminUser()?.id ?? ADMIN_USER_ID);
     /** Workspaces follow sessions: a creator owns one until its sessions say otherwise. */
     workspaceOwners = new OwnershipStore(() => this.adminUser()?.id ?? ADMIN_USER_ID);
+    /** Users who adopted an already-registered workspace by creating it at its path. */
+    workspaceViewers = new Map();
     sessions = new SessionStore();
     ipLimiter = new SlidingWindowRateLimiter();
     accountLimiter = new SlidingWindowRateLimiter();
@@ -173,6 +175,8 @@ export class AuthService {
             this.sessionOwners.reassign(userId, admin.id);
             this.workspaceOwners.reassign(userId, admin.id);
         }
+        for (const viewers of this.workspaceViewers.values())
+            viewers.delete(userId);
         this.sessions.revokeByUser(userId);
         this.byUsername.delete(user.username.toLowerCase());
         this.users.delete(userId);
@@ -203,6 +207,8 @@ export class AuthService {
             return true;
         if (this.workspaceOwners.explicit(workspaceId) === user.id)
             return true;
+        if (this.workspaceViewers.get(workspaceId)?.has(user.id))
+            return true;
         return sessionIds.some((sessionId) => this.isSessionVisible(user, sessionId));
     }
     registerWorkspaceOwner(workspaceId, ownerUserId) {
@@ -210,7 +216,23 @@ export class AuthService {
             throw new Error('Owner user not found.');
         this.workspaceOwners.set(workspaceId, ownerUserId);
     }
-    forgetWorkspace(workspaceId) { this.workspaceOwners.delete(workspaceId); }
+    /**
+     * Let a user open a workspace it just created at a path someone else already
+     * registered: DSH reuses that registration, and the user asked for this exact
+     * directory, so the container is theirs to see even though the sessions in it
+     * stay filtered.
+     */
+    grantWorkspaceView(workspaceId, userId) {
+        if (!this.users.has(userId))
+            throw new Error('User not found.');
+        const viewers = this.workspaceViewers.get(workspaceId) ?? new Set();
+        viewers.add(userId);
+        this.workspaceViewers.set(workspaceId, viewers);
+    }
+    forgetWorkspace(workspaceId) {
+        this.workspaceOwners.delete(workspaceId);
+        this.workspaceViewers.delete(workspaceId);
+    }
     transferWorkspaceOwnership(workspaceId, toUserId) { this.registerWorkspaceOwner(workspaceId, toUserId); }
     listWorkspaceOwners() {
         return this.workspaceOwners.list().map((entry) => ({ workspaceId: entry.id, ownerUserId: entry.ownerUserId }));

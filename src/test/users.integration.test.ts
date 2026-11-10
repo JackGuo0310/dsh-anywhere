@@ -421,9 +421,10 @@ test('creating a workspace claims it for its creator and a shared path keeps one
     const list = await fetch(`${base}/api/workspace/list`, { headers: { cookie: alice.cookie } })
     const body = await list.json() as { items: Array<{ workspaceId: string }> }
     assert.deepEqual(body.items.map((item) => item.workspaceId), ['ws-fresh'])
-    // Bob's shared path reuses the existing registration, so no second owner appears.
+    // Bob's shared path reuses the existing registration, so no second owner appears,
+    // but adopting that path grants Bob a view of the shared project.
     const bobList = await fetch(`${base}/api/workspace/list`, { headers: { cookie: bob.cookie } })
-    assert.deepEqual(((await bobList.json()) as { items: unknown[] }).items, [])
+    assert.deepEqual(((await bobList.json()) as { items: Array<{ workspaceId: string }> }).items.map((item) => item.workspaceId), ['ws-shared'])
   } finally {
     await gateway.stop()
     await new Promise<void>((resolve) => upstream.close(() => resolve()))

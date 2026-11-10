@@ -66,21 +66,19 @@ function mentionsRemoteNamespace(value, depth = 0) {
         ? child.startsWith('dshRemoteAccess/') || child.startsWith('dshRemoteAccess.')
         : mentionsRemoteNamespace(child, depth + 1));
 }
-/** A `workspace/create` response that actually created a new registration. */
-function workspaceCreateOf(value) {
+/** The workspace id of a `workspace/create` response, whatever its `created` flag. */
+function workspaceIdOf(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value))
         return undefined;
-    const record = value;
-    if (record.created !== true)
-        return undefined;
-    const workspace = record.workspace;
+    const workspace = value.workspace;
     if (!workspace || typeof workspace !== 'object' || Array.isArray(workspace))
         return undefined;
-    const view = workspace;
-    if (typeof view.workspaceId !== 'string' || !view.workspaceId)
-        return undefined;
-    const sessionIds = Array.isArray(view.sessionIds) ? view.sessionIds.filter((id) => typeof id === 'string') : [];
-    return { workspaceId: view.workspaceId, sessionIds };
+    const workspaceId = workspace.workspaceId;
+    return typeof workspaceId === 'string' && workspaceId ? workspaceId : undefined;
+}
+/** Whether a `workspace/create` response actually created a new registration. */
+function workspaceCreatedOf(value) {
+    return !!value && typeof value === 'object' && !Array.isArray(value) && value.created === true;
 }
 function isDeleted(value) {
     return !!value && typeof value === 'object' && !Array.isArray(value) && value.deleted === true;
@@ -500,10 +498,15 @@ export class RemoteGateway {
                 }
                 // A workspace the user just created belongs to the user; reusing a path
                 // that is already registered (`created: false`) keeps the original owner
-                // and is visible through the sessions both users add to it.
-                const created = workspaceCreateOf(value);
-                if (created && endpoint === 'workspace/create')
-                    this.auth.registerWorkspaceOwner(created.workspaceId, user.id);
+                // but still grants the adopting user a view of that shared project.
+                if (endpoint === 'workspace/create') {
+                    const workspaceId = workspaceIdOf(value);
+                    if (workspaceId) {
+                        this.auth.grantWorkspaceView(workspaceId, user.id);
+                        if (workspaceCreatedOf(value))
+                            this.auth.registerWorkspaceOwner(workspaceId, user.id);
+                    }
+                }
                 if (endpoint === 'workspace/delete' && isDeleted(value)) {
                     const workspaceId = parsedBody?.workspaceId;
                     if (typeof workspaceId === 'string')

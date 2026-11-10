@@ -20,6 +20,8 @@ export declare class AuthService {
     readonly sessionOwners: OwnershipStore;
     /** Workspaces follow sessions: a creator owns one until its sessions say otherwise. */
     readonly workspaceOwners: OwnershipStore;
+    /** Users who adopted an already-registered workspace by creating it at its path. */
+    private readonly workspaceViewers;
     readonly sessions: SessionStore;
     private readonly ipLimiter;
     private readonly accountLimiter;
@@ -67,6 +69,13 @@ export declare class AuthService {
      */
     isWorkspaceVisible(user: Pick<UserRecord, 'id' | 'role'>, workspaceId: string, sessionIds?: readonly string[]): boolean;
     registerWorkspaceOwner(workspaceId: string, ownerUserId: string): void;
+    /**
+     * Let a user open a workspace it just created at a path someone else already
+     * registered: DSH reuses that registration, and the user asked for this exact
+     * directory, so the container is theirs to see even though the sessions in it
+     * stay filtered.
+     */
+    grantWorkspaceView(workspaceId: string, userId: string): void;
     forgetWorkspace(workspaceId: string): void;
     transferWorkspaceOwnership(workspaceId: string, toUserId: string): void;
     listWorkspaceOwners(): Array<{
