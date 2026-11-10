@@ -2,8 +2,9 @@ import { existsSync } from 'node:fs'
 import { isIP } from 'node:net'
 import { z } from 'zod'
 import { listLanAddresses } from './network/addresses.js'
+import { assertUserListValid } from './security/users.js'
 
-export const CONFIG_VERSION = 1 as const
+export const CONFIG_VERSION = 2 as const
 export type TunnelKind = 'frp' | 'custom-command'
 
 const hostSchema = z.string().min(1).refine((value) => {
@@ -38,6 +39,15 @@ export const frpConfigSchema = z.object({
   startWithDsh: z.boolean().default(false)
 }).strict()
 
+export const userConfigSchema = z.object({
+  id: z.string().min(1).max(128),
+  username: z.string().min(1).max(64),
+  role: z.enum(['admin', 'user']).default('user'),
+  enabled: z.boolean().default(true),
+  createdAt: z.string().min(1),
+  passwordSecretRef: z.string().regex(/^[A-Z_][A-Z0-9_]*$/).optional()
+}).strict()
+
 export const configSchema = z.object({
   version: z.literal(CONFIG_VERSION).default(CONFIG_VERSION),
   enabled: z.boolean().default(false),
@@ -55,12 +65,14 @@ export const configSchema = z.object({
   maxRequestBodyBytes: z.number().int().min(1_024).max(1_073_741_824).default(52_428_800),
   adminConfigured: z.boolean().default(false),
   adminPasswordSecretRef: z.string().regex(/^[A-Z_][A-Z0-9_]*$/).optional(),
+  users: z.array(userConfigSchema).max(1_000).default([]),
   frp: frpConfigSchema.optional(),
   customCommandEnabled: z.boolean().default(false),
   customCommand: z.object({ command: z.string().min(1), args: z.array(z.string()) }).optional()
 }).strict()
 
 export type RemoteAccessConfig = z.infer<typeof configSchema>
+export type UserConfig = z.infer<typeof userConfigSchema>
 
 export function isLoopbackHost(host: string): boolean {
   const normal = host.toLowerCase()
@@ -102,7 +114,11 @@ export function assertSafeConfig(value: unknown): RemoteAccessConfig {
   if (config.enabled && config.target.protocol !== 'http') {
     throw new Error('DSH upstream target must use the local HTTP listener.')
   }
-  if (config.enabled && !config.adminPasswordSecretRef) {
+  if (config.users.length > 0) assertUserListValid(config.users)
+  if (config.enabled && config.users.length > 0 && !config.users.some((user) => user.role === 'admin' && user.enabled)) {
+    throw new Error('Enabled gateway requires an enabled administrator user.')
+  }
+  if (config.enabled && config.users.length === 0 && !config.adminPasswordSecretRef) {
     throw new Error('Enabled gateway requires an administrator password credential reference.')
   }
   if (config.enabled && !hasDirectListener(config.listeners) && !config.tunnelEnabled) {
@@ -159,13 +175,26 @@ function migrateLegacyListeners(raw: Record<string, unknown>): Record<string, un
   return { ...rest, listeners }
 }
 
+const MIGRATED_ADMIN_CREATED_AT = '1970-01-01T00:00:00.000Z'
+
+function migrateUsers(raw: Record<string, unknown>): Record<string, unknown> {
+  const existing = raw.users
+  if (Array.isArray(existing) && existing.length > 0) return raw
+  const secretRef = raw.adminPasswordSecretRef
+  if (typeof secretRef !== 'string' || !/^[A-Z_][A-Z0-9_]*$/.test(secretRef)) return raw
+  return {
+    ...raw,
+    users: [{ id: 'admin', username: 'admin', role: 'admin', enabled: true, createdAt: MIGRATED_ADMIN_CREATED_AT, passwordSecretRef: secretRef }],
+  }
+}
+
 export function migrateConfig(value: unknown): RemoteAccessConfig {
   if (!value || typeof value !== 'object') return configSchema.parse({})
   const raw = value as Record<string, unknown>
-  const normalized = raw.version === undefined ? { ...raw, version: CONFIG_VERSION } : raw
-  const { mode, ...withoutMode } = migrateLegacyListeners(normalized)
-  const tunnelEnabled = mode === undefined ? withoutMode.tunnelEnabled : mode === 'tunnel'
-  return configSchema.parse({ ...withoutMode, tunnelEnabled })
+  const { mode, ...withoutMode } = migrateLegacyListeners({ ...raw, version: CONFIG_VERSION })
+  const withMode = migrateUsers(withoutMode)
+  const tunnelEnabled = mode === undefined ? withMode.tunnelEnabled : mode === 'tunnel'
+  return configSchema.parse({ ...withMode, tunnelEnabled })
 }
 
 export function validateFrpcPath(path: string): void {
