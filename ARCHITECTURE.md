@@ -39,7 +39,7 @@ DSH Web 的 `dsh-host-webserver` 是进程内 HTTP/升级路由注册器；它�
 
 - **身份与登出**：`/_dsh_remote/session` 除 CSRF token 外返回 `{ id, username, role }`，设置页据此决定渲染哪些区块；子用户只看到「账户 + 退出登录」，管理员看到全部。退出登录复用网关自己的 CSRF 登出接口，直接打开 loopback DSH 端口（非网关入口）时该接口不可用，界面也不显示按钮。
 - **管理面在网线上也拒绝**：设置页隐藏只是体验，代理层对子用户凡请求体里出现 `dshRemoteAccess/<method>` 的 Remote 调用一律 403，避免绕过界面直接调管理 RPC。
-- **工作区归属与流式过滤**：工作区与会话一样记录创建者（`workspace_owners`，未知回落管理员）；可见规则是「自己创建或仍含有自己会话」。DSH 的侧栏状态来自 Remote mux 的 `workspace/follow` 与 `session/control` 流，网关在 WebSocket 双向桥里记录 `open` 帧的 `streamId → endpoint`，对 Host→浏览器帧逐帧重写：`workspace/follow` 一律以 `replace` 帧下发完整过滤后的 baseline（协议允许，且能隐藏刚失去最后一个可见会话的项目），`session/control` 过滤 baseline 的 projections 键与不可见会话的 projection 帧。`workspace/create` 的响应始终给调用者登记一份可见性（新增者要能看见自己刚加的项目），若 `created: true` 再登记归属；按路径复用（`created: false`）保持原主，所以共享目录不会产生第二个项目，双方看到的容器相同、会话各自过滤；`workspace/delete` 成功则同时删除归属与可见性记录。
+- **工作区归属与流式过滤**：工作区与会话一样记录创建者（`workspace_owners`，未知回落管理员）；可见规则是「自己创建或仍含有自己会话」。DSH 的侧栏状态来自 Remote mux 的 `workspace/follow` 与 `session/control` 流，网关在 WebSocket 双向桥里记录 `open` 帧的 `streamId → endpoint`，对 Host→浏览器帧逐帧重写：`workspace/follow` 一律以 `replace` 帧下发完整过滤后的 baseline（协议允许，且能隐藏刚失去最后一个可见会话的项目），`session/control` 过滤 baseline 的 projections 键与不可见会话的 projection 帧。`workspace/create` 的响应始终给调用者登记一份可见性（新增者要能看见自己刚加的项目），若 `created: true` 再登记归属；按路径复用（`created: false`）保持原主，所以共享目录不会产生第二个项目，双方看到的容器相同、会话各自过滤；`workspace/delete` 成功则同时删除归属与可见性记录。被检查的 JSON 响应先按 `content-encoding` 解压（gzip/deflate/brotli）再解析过滤，未知编码直接 502，绝不把无法过滤的字节转给子用户。
 
 ## 安全不变量
 
