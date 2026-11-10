@@ -97,6 +97,10 @@
       "invalidBodyLimit": "Request body limit must be from 1024 through 1073741824 bytes.",
       "hostRequired": "The DSH target host is required.",
       "notRunning": "Not running",
+      "tunnelRunning": "Running",
+      "tunnelStarting": "Starting",
+      "tunnelStopped": "Stopped",
+      "tunnelFailed": "Failed",
       "modeDisabled": "Disabled",
       "boundTo": "Bound to",
       "noLanAddress": "No local network address was found. Check that the adapter is connected.",
@@ -230,6 +234,10 @@
       "invalidBodyLimit": "\u8BF7\u6C42\u4F53\u4E0A\u9650\u5FC5\u987B\u662F 1024\u20131073741824 \u5B57\u8282\u3002",
       "hostRequired": "DSH \u76EE\u6807\u4E3B\u673A\u4E0D\u80FD\u4E3A\u7A7A\u3002",
       "notRunning": "\u672A\u8FD0\u884C",
+      "tunnelRunning": "\u8FD0\u884C\u4E2D",
+      "tunnelStarting": "\u542F\u52A8\u4E2D",
+      "tunnelStopped": "\u5DF2\u505C\u6B62",
+      "tunnelFailed": "\u542F\u52A8\u5931\u8D25",
       "modeDisabled": "\u672A\u542F\u7528",
       "boundTo": "\u5DF2\u7ED1\u5B9A",
       "noLanAddress": "\u672A\u627E\u5230\u5C40\u57DF\u7F51\u5730\u5740\uFF0C\u8BF7\u786E\u8BA4\u7F51\u5361\u5DF2\u8FDE\u63A5\u3002",
@@ -559,6 +567,15 @@ select.dra-input{appearance:auto}
       return `${t("boundTo")} ${found.map((address) => `${address}:${String(form.listenPort)}`).join("\u3001")}`;
     };
     const tunnel = objectOf(status.tunnel);
+    const tunnelLabel = () => {
+      if (!status.tunnel) return t("notConfigured");
+      const state = String(tunnel.state ?? "");
+      if (state === "running") return t("tunnelRunning");
+      if (state === "starting") return t("tunnelStarting");
+      if (state === "stopped") return t("tunnelStopped");
+      if (state === "failed") return t("tunnelFailed");
+      return state || String(tunnel.id ?? "");
+    };
     return h(
       "main",
       { className: "dra-page" },
@@ -578,7 +595,7 @@ select.dra-input{appearance:auto}
         row("gatewayRunning", null, status.running ? tag(t("yes"), "success") : tag(t("no"))),
         row("administratorReady", null, status.administratorConfigured ? tag(t("yes"), "success") : tag(t("no"), "warn")),
         row("listenAddress", null, h("span", { className: "dra-value" }, status.bound?.length ? status.bound.join(" \xB7 ") : t("notRunning"))),
-        row("tunnelState", null, h("span", { className: "dra-value" }, status.tunnel ? String(tunnel.state ?? tunnel.id) : t("notConfigured"))),
+        row("tunnelState", null, h("span", { className: "dra-value" }, tunnelLabel())),
         h("div", { className: "dra-actions", key: "status-actions" }, button("refreshStatus", () => void invoke("status"), { outline: true }), areaFeedback("overview"))
       ),
       // Access configuration

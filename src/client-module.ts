@@ -180,6 +180,15 @@ function SettingsSection({ t, call, React }: { t: Translator, call: HostCall, Re
     return `${t('boundTo')} ${found.map((address) => `${address}:${String(form.listenPort)}`).join('、')}`
   }
   const tunnel = objectOf(status.tunnel)
+  const tunnelLabel = () => {
+    if (!status.tunnel) return t('notConfigured')
+    const state = String(tunnel.state ?? '')
+    if (state === 'running') return t('tunnelRunning')
+    if (state === 'starting') return t('tunnelStarting')
+    if (state === 'stopped') return t('tunnelStopped')
+    if (state === 'failed') return t('tunnelFailed')
+    return state || String(tunnel.id ?? '')
+  }
 
   return h('main', { className: 'dra-page' },
     h('div', { className: 'dra-headingRow' },
@@ -194,7 +203,7 @@ function SettingsSection({ t, call, React }: { t: Translator, call: HostCall, Re
       row('gatewayRunning', null, status.running ? tag(t('yes'), 'success') : tag(t('no'))),
       row('administratorReady', null, status.administratorConfigured ? tag(t('yes'), 'success') : tag(t('no'), 'warn')),
       row('listenAddress', null, h('span', { className: 'dra-value' }, status.bound?.length ? status.bound.join(' · ') : t('notRunning'))),
-      row('tunnelState', null, h('span', { className: 'dra-value' }, status.tunnel ? String(tunnel.state ?? tunnel.id) : t('notConfigured'))),
+      row('tunnelState', null, h('span', { className: 'dra-value' }, tunnelLabel())),
       h('div', { className: 'dra-actions', key: 'status-actions' }, button('refreshStatus', () => void invoke('status'), { outline: true }), areaFeedback('overview'))),
 
     // Access configuration
