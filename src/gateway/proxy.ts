@@ -2,6 +2,7 @@ import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
+import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib'
 import { WebSocketServer, WebSocket } from 'ws'
 import type { RemoteAccessConfig } from '../config.js'
 
@@ -15,6 +16,23 @@ export interface ProxyOptions {
 }
 
 const MAX_INSPECTED_JSON_BYTES = 10 * 1024 * 1024
+
+/**
+ * DSH compresses JSON responses when the browser advertises `accept-encoding`,
+ * so an inspected body has to be decoded before it can be parsed and filtered.
+ * Returns undefined for an encoding this gateway cannot decode, and the caller
+ * must then fail closed instead of forwarding unfiltered data.
+ */
+function decodeBody(buffer: Buffer, encoding: string | string[] | undefined): Buffer | undefined {
+  const value = String(Array.isArray(encoding) ? encoding[0] ?? '' : encoding ?? '').trim().toLowerCase()
+  if (!value || value === 'identity') return buffer
+  try {
+    if (value === 'gzip' || value === 'x-gzip') return gunzipSync(buffer)
+    if (value === 'deflate') return inflateSync(buffer)
+    if (value === 'br') return brotliDecompressSync(buffer)
+  } catch { return undefined }
+  return undefined
+}
 
 export function proxyHttp(req: IncomingMessage, res: ServerResponse, target: RemoteAccessConfig['target'], maxRequestBodyBytes: number, upstreamCookie?: string, options?: ProxyOptions): void {
   const transport = target.protocol === 'https' ? httpsRequest : httpRequest
@@ -90,17 +108,27 @@ export function proxyHttp(req: IncomingMessage, res: ServerResponse, target: Rem
         res.end(JSON.stringify({ error: 'DSH upstream response is too large.' }))
         return
       }
-      const raw = Buffer.concat(chunks).toString('utf8')
+      const rawBuffer = Buffer.concat(chunks)
+      const decoded = decodeBody(rawBuffer, upstreamRes.headers['content-encoding'])
+      if (decoded === undefined) {
+        // Fail closed: a body this gateway cannot decode cannot be filtered, and
+        // forwarding it would hand a subuser unfiltered data.
+        if (!res.headersSent) res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ error: 'Unsupported upstream content encoding.' }))
+        return
+      }
       try {
-        const parsed: unknown = JSON.parse(raw)
+        const parsed: unknown = JSON.parse(decoded.toString('utf8'))
         const mapped = options!.mapJsonResponse!(parsed)
         const body = JSON.stringify(mapped ?? parsed)
         delete responseHeaders['content-length']
+        delete responseHeaders['content-encoding']
         res.writeHead(upstreamRes.statusCode ?? 200, upstreamRes.statusMessage, responseHeaders)
         res.end(body)
       } catch {
+        // Not JSON despite its content type: forward the original bytes untouched.
         res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.statusMessage, responseHeaders)
-        res.end(raw)
+        res.end(rawBuffer)
       }
     })
     upstreamRes.on('error', () => {

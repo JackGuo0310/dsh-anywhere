@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, request as httpRequest } from 'node:http'
+import { gzipSync } from 'node:zlib'
 import { once } from 'node:events'
 import { WebSocket, WebSocketServer } from 'ws'
 import { RemoteGateway } from '../gateway/remote-gateway.js'
@@ -425,6 +426,41 @@ test('creating a workspace claims it for its creator and a shared path keeps one
     // but adopting that path grants Bob a view of the shared project.
     const bobList = await fetch(`${base}/api/workspace/list`, { headers: { cookie: bob.cookie } })
     assert.deepEqual(((await bobList.json()) as { items: Array<{ workspaceId: string }> }).items.map((item) => item.workspaceId), ['ws-shared'])
+  } finally {
+    await gateway.stop()
+    await new Promise<void>((resolve) => upstream.close(() => resolve()))
+  }
+})
+
+test('a compressed JSON response is decoded before filtering instead of forwarded corrupted', async () => {
+  const payload = JSON.stringify({ items: [
+    { workspaceId: 'ws-a', path: '/a', title: 'A', sessionIds: ['session-a'], createdAt: '', updatedAt: '' },
+    { workspaceId: 'ws-b', path: '/b', title: 'B', sessionIds: ['session-b'], createdAt: '', updatedAt: '' },
+  ] })
+  const upstream = createServer((_req, res) => {
+    // DSH compresses JSON whenever the browser advertises accept-encoding; some
+    // servers always compress, so the gateway must decode rather than guess.
+    res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip' })
+    res.end(gzipSync(Buffer.from(payload, 'utf8')))
+  })
+  const upstreamPort = await listen(upstream)
+  const probe = createServer()
+  const gatewayPort = await listen(probe)
+  await new Promise<void>((resolve) => probe.close(() => resolve()))
+  const gateway = new RemoteGateway(config(upstreamPort, gatewayPort), await hashPassword('correct horse battery staple'))
+  await gateway.start()
+  const base = `http://127.0.0.1:${gatewayPort}`
+  try {
+    await gateway.createUser({ username: 'alice', password: 'alice-password-1', role: 'user' })
+    const aliceId = gateway.listUsers().find((user) => user.username === 'alice')!.id
+    gateway.transferOwnership('session-a', aliceId)
+    gateway.transferOwnership('session-b', gateway.listUsers().find((user) => user.role === 'admin')!.id)
+    const alice = await loginAs(base, 'alice', 'alice-password-1')
+    const response = await fetch(`${base}/api/workspace/list`, { headers: { cookie: alice.cookie, 'accept-encoding': 'gzip' } })
+    assert.equal(response.status, 200)
+    const body = await response.json() as { items: Array<{ workspaceId: string, sessionIds: string[] }> }
+    assert.deepEqual(body.items.map((item) => item.workspaceId), ['ws-a'])
+    assert.deepEqual(body.items[0].sessionIds, ['session-a'])
   } finally {
     await gateway.stop()
     await new Promise<void>((resolve) => upstream.close(() => resolve()))
