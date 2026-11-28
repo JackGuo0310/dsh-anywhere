@@ -161,10 +161,20 @@ let RemoteAccessService = (() => {
         async start() {
             const usersWithHashes = await this.loadUsers();
             const passwordHash = usersWithHashes.find((user) => user.role === 'admin')?.passwordHash;
-            const connection = this.ctx.get('connection');
-            if (!connection)
-                throw new Error('DSH Connection service is required to authenticate upstream browser requests.');
-            const authenticatedUrl = () => connection.authenticatedUrl(`${this.config.target.protocol}://${this.config.target.host}:${this.config.target.port}/`);
+            // The base URL must stay this gateway's loopback target: the exchange checks the origin.
+            const authenticatedUrl = () => {
+                const baseUrl = `${this.config.target.protocol}://${this.config.target.host}:${this.config.target.port}/`;
+                try {
+                    return publishedEntryUrl(this.ctx, baseUrl);
+                }
+                catch (error) {
+                    // Older hosts publish no entry URL and still hand the token out through Connection.
+                    const connection = this.ctx.get('connection');
+                    if (connection && typeof connection.authenticatedUrl === 'function')
+                        return connection.authenticatedUrl(baseUrl);
+                    throw error;
+                }
+            };
             // The gateway outlives a configuration remount; only the addresses that changed rebind.
             this.gateway = await reconcileGateway(this.config, passwordHash, authenticatedUrl, usersWithHashes.length > 0 ? usersWithHashes : undefined, this.config.workspaceGrants);
             try {
