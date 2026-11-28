@@ -89,6 +89,7 @@ let RemoteAccessService = (() => {
     let _status_decorators;
     let _saveConfig_decorators;
     let _secretStatus_decorators;
+    let _listWorkspaces_decorators;
     let _listWorkspaceGrants_decorators;
     let _assignWorkspace_decorators;
     let _revokeWorkspace_decorators;
@@ -112,6 +113,7 @@ let RemoteAccessService = (() => {
             _status_decorators = [Remote('status')];
             _saveConfig_decorators = [Remote('saveCommonConfig')];
             _secretStatus_decorators = [Remote('secretStatus')];
+            _listWorkspaces_decorators = [Remote('listWorkspaces')];
             _listWorkspaceGrants_decorators = [Remote('listWorkspaceGrants')];
             _assignWorkspace_decorators = [Remote('assignWorkspace')];
             _revokeWorkspace_decorators = [Remote('revokeWorkspace')];
@@ -132,6 +134,7 @@ let RemoteAccessService = (() => {
             __esDecorate(this, null, _status_decorators, { kind: "method", name: "status", static: false, private: false, access: { has: obj => "status" in obj, get: obj => obj.status }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _saveConfig_decorators, { kind: "method", name: "saveConfig", static: false, private: false, access: { has: obj => "saveConfig" in obj, get: obj => obj.saveConfig }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _secretStatus_decorators, { kind: "method", name: "secretStatus", static: false, private: false, access: { has: obj => "secretStatus" in obj, get: obj => obj.secretStatus }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _listWorkspaces_decorators, { kind: "method", name: "listWorkspaces", static: false, private: false, access: { has: obj => "listWorkspaces" in obj, get: obj => obj.listWorkspaces }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _listWorkspaceGrants_decorators, { kind: "method", name: "listWorkspaceGrants", static: false, private: false, access: { has: obj => "listWorkspaceGrants" in obj, get: obj => obj.listWorkspaceGrants }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _assignWorkspace_decorators, { kind: "method", name: "assignWorkspace", static: false, private: false, access: { has: obj => "assignWorkspace" in obj, get: obj => obj.assignWorkspace }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _revokeWorkspace_decorators, { kind: "method", name: "revokeWorkspace", static: false, private: false, access: { has: obj => "revokeWorkspace" in obj, get: obj => obj.revokeWorkspace }, metadata: _metadata }, null, _instanceExtraInitializers);
@@ -300,6 +303,25 @@ let RemoteAccessService = (() => {
             for (const [key, ref] of Object.entries(refs))
                 result[key] = ref ? await credentials.describe(ref) : { configured: false, writable: true };
             return result;
+        }
+        /**
+         * List the Host's registered projects for the assignment picker. DSH publishes no
+         * `workspace/list` Remote endpoint — only the `workspace/follow` stream — so the Host
+         * reads its own registry instead of reconstructing the baseline from a stream.
+         */
+        async listWorkspaces() {
+            const registry = this.ctx.get('workspaceRegistry');
+            if (!registry || typeof registry.list !== 'function')
+                return { workspaces: [] };
+            const workspaces = registry.list().flatMap((workspace) => {
+                const workspaceId = typeof workspace.id === 'string' ? workspace.id : workspace.workspaceId;
+                if (!workspaceId)
+                    return [];
+                const path = typeof workspace.path === 'string' ? workspace.path : '';
+                const title = typeof workspace.title === 'string' && workspace.title.length > 0 ? workspace.title : path || workspaceId;
+                return [{ workspaceId, title, path, sessionIds: [...(workspace.sessionIds ?? [])] }];
+            });
+            return { workspaces };
         }
         async listWorkspaceGrants() {
             const grants = this.gateway?.listWorkspaceGrants() ?? this.config.workspaceGrants.map((grant) => ({ ...grant }));

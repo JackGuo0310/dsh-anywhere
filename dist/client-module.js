@@ -101,7 +101,7 @@ function validateForm(form, administratorConfigured, t) {
         return t('customCommandRequired');
     return undefined;
 }
-function SettingsSection({ t, call, dshCall, React }) {
+function SettingsSection({ t, call, React }) {
     const h = React.createElement;
     const [status, setStatus] = React.useState({});
     const [form, setForm] = React.useState({ ...defaults });
@@ -308,9 +308,9 @@ function SettingsSection({ t, call, dshCall, React }) {
     // Administrator password
     h('section', { className: 'dra-group', key: 'password' }, h('h3', { className: 'dra-groupTitle' }, t(status.administratorConfigured ? 'changePasswordTitle' : 'initializePasswordTitle')), h('p', { className: 'dra-groupDesc' }, t(status.administratorConfigured ? 'changePasswordBody' : 'initializePasswordBody')), status.administratorConfigured ? h('div', { className: 'dra-field', key: 'current' }, h('label', { className: 'dra-label', htmlFor: 'dra-current-password' }, t('currentPassword')), passwordInput(currentPassword, setCurrentPassword, 'dra-current-password')) : null, h('div', { className: 'dra-field', key: 'new' }, h('label', { className: 'dra-label', htmlFor: 'dra-new-password' }, t('newPassword')), passwordInput(newPassword, setNewPassword, 'dra-new-password')), h('div', { className: 'dra-field', key: 'confirm' }, h('label', { className: 'dra-label', htmlFor: 'dra-confirm-password' }, t('confirmPassword')), passwordInput(confirmPassword, setConfirmPassword, 'dra-confirm-password')), h('div', { className: 'dra-actions', key: 'password-actions' }, button(status.administratorConfigured ? 'changePassword' : 'initializePassword', () => void changePassword(), { primary: true }), areaFeedback('password'))), 
     // Connections and sessions
-    h('section', { className: 'dra-group', key: 'tunnel' }, h('h3', { className: 'dra-groupTitle' }, t('tunnelTitle')), h('p', { className: 'dra-groupDesc' }, t('tunnelBody')), h('div', { className: 'dra-actions', key: 'tunnel-actions' }, button('startTunnel', () => void invoke('startTunnel'), { primary: true }), button('restartTunnel', () => void invoke('restartTunnel'), { outline: true }), button('revokeSessions', () => void invoke('revokeAllSessions'), { disabled: !!busy || !status.running }))), h(UsersSection, { t, call, dshCall, React }), accountGroup);
+    h('section', { className: 'dra-group', key: 'tunnel' }, h('h3', { className: 'dra-groupTitle' }, t('tunnelTitle')), h('p', { className: 'dra-groupDesc' }, t('tunnelBody')), h('div', { className: 'dra-actions', key: 'tunnel-actions' }, button('startTunnel', () => void invoke('startTunnel'), { primary: true }), button('restartTunnel', () => void invoke('restartTunnel'), { outline: true }), button('revokeSessions', () => void invoke('revokeAllSessions'), { disabled: !!busy || !status.running }))), h(UsersSection, { t, call, React }), accountGroup);
 }
-function UsersSection({ t, call, dshCall, React }) {
+function UsersSection({ t, call, React }) {
     const h = React.createElement;
     const [users, setUsers] = React.useState([]);
     const [workspaces, setWorkspaces] = React.useState([]);
@@ -338,15 +338,15 @@ function UsersSection({ t, call, dshCall, React }) {
             setGrants([]);
         }
         try {
-            const listed = objectOf(await dshCall('workspace/list'));
-            setWorkspaces((Array.isArray(listed.items) ? listed.items : []).map((item) => ({
+            const listed = objectOf(await call('listWorkspaces'));
+            setWorkspaces((Array.isArray(listed.workspaces) ? listed.workspaces : []).map((item) => ({
                 workspaceId: text(item.workspaceId), title: text(item.title) || text(item.path), path: text(item.path), sessionIds: Array.isArray(item.sessionIds) ? item.sessionIds : [],
             })));
         }
         catch {
             setWorkspaces([]);
         }
-    }, [call, dshCall]);
+    }, [call]);
     React.useEffect(() => { void load(); }, [load]);
     const run = React.useCallback(async (method, args, messageKey) => { setBusy(method); setFeedback(undefined); try {
         await call(method, args);
@@ -405,6 +405,6 @@ async function callDshHost(ctx, endpoint, args = {}) { const result = await ctx.
 function insertStyles() { if (typeof document === 'undefined' || !document.head)
     return; const existing = document.head.querySelector('style[data-dsh-remote-access-styles]'); if (existing)
     return; const style = document.createElement('style'); style.dataset.dshRemoteAccessStyles = ''; style.textContent = css; document.head.append(style); return () => style.remove(); }
-export function createClientModule(React) { return { inject: ['slots', 'locale', 'connection'], apply(ctx) { ctx.effect(() => insertStyles()); ctx.effect(() => ctx.locale.register(localeNamespace, dictionaries)); const t = ctx.locale.bind(localeNamespace); const call = (method, args) => callRemoteHost(ctx, method, args ?? {}); const dshCall = (method, args) => callDshHost(ctx, method, args ?? {}); ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: sectionId, order: 80, label: () => t('title'), inject: () => ({ t, call, dshCall, React }) }, SettingsSection))); } }; }
+export function createClientModule(React) { return { inject: ['slots', 'locale', 'connection'], apply(ctx) { ctx.effect(() => insertStyles()); ctx.effect(() => ctx.locale.register(localeNamespace, dictionaries)); const t = ctx.locale.bind(localeNamespace); const call = (method, args) => callRemoteHost(ctx, method, args ?? {}); ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: sectionId, order: 80, label: () => t('title'), inject: () => ({ t, call, React }) }, SettingsSection))); } }; }
 export const clientModule = { packageId, sectionId, css };
 //# sourceMappingURL=client-module.js.map

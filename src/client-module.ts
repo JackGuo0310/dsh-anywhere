@@ -107,7 +107,7 @@ function validateForm(form: FormState, administratorConfigured: boolean, t: Tran
 
 type Identity = { username: string, role: 'admin' | 'user', csrfToken: string }
 
-function SettingsSection({ t, call, dshCall, React }: { t: Translator, call: HostCall, dshCall: HostCall, React: ReactLike }) {
+function SettingsSection({ t, call, React }: { t: Translator, call: HostCall, React: ReactLike }) {
   const h = React.createElement
   const [status, setStatus] = React.useState<Record<string, any>>({})
   const [form, setForm] = React.useState<FormState>({ ...defaults })
@@ -322,14 +322,14 @@ function SettingsSection({ t, call, dshCall, React }: { t: Translator, call: Hos
         button('restartTunnel', () => void invoke('restartTunnel'), { outline: true }),
         button('revokeSessions', () => void invoke('revokeAllSessions'), { disabled: !!busy || !status.running }))),
 
-    h(UsersSection, { t, call, dshCall, React }),
+    h(UsersSection, { t, call, React }),
     accountGroup)
 }
 
 type UserMeta = { id: string, username: string, role: string, enabled: boolean, createdAt: string }
 type WorkspaceRow = { workspaceId: string, title: string, path: string, sessionIds: string[] }
 type WorkspaceGrantRow = { workspaceId: string, userId: string, sessionIds: string[] }
-function UsersSection({ t, call, dshCall, React }: { t: Translator, call: HostCall, dshCall: HostCall, React: ReactLike }) {
+function UsersSection({ t, call, React }: { t: Translator, call: HostCall, React: ReactLike }) {
   const h = React.createElement
   const [users, setUsers] = React.useState<UserMeta[]>([])
   const [workspaces, setWorkspaces] = React.useState<WorkspaceRow[]>([])
@@ -347,12 +347,12 @@ function UsersSection({ t, call, dshCall, React }: { t: Translator, call: HostCa
     try { const u = objectOf(await call('listUsers')); setUsers(Array.isArray(u.users) ? u.users : []) } catch { /* keep previous list */ }
     try { const g = objectOf(await call('listWorkspaceGrants')); setGrants(Array.isArray(g.grants) ? g.grants : []) } catch { setGrants([]) }
     try {
-      const listed = objectOf(await dshCall('workspace/list'))
-      setWorkspaces((Array.isArray(listed.items) ? listed.items : []).map((item: any) => ({
+      const listed = objectOf(await call('listWorkspaces'))
+      setWorkspaces((Array.isArray(listed.workspaces) ? listed.workspaces : []).map((item: any) => ({
         workspaceId: text(item.workspaceId), title: text(item.title) || text(item.path), path: text(item.path), sessionIds: Array.isArray(item.sessionIds) ? item.sessionIds : [],
       })))
     } catch { setWorkspaces([]) }
-  }, [call, dshCall])
+  }, [call])
   React.useEffect(() => { void load() }, [load])
   const run = React.useCallback(async (method: string, args: unknown, messageKey: string) => { setBusy(method); setFeedback(undefined); try { await call(method, args); setFeedback({ tone: 'success', message: t(messageKey) }); await load() } catch (error) { setFeedback({ tone: 'error', message: error instanceof Error ? error.message : String(error) }) } finally { setBusy('') } }, [call, load, t])
   const setEdit = (id: string, value: string) => setEditPasswords((previous) => ({ ...previous, [id]: value }))
@@ -440,5 +440,5 @@ function UsersSection({ t, call, dshCall, React }: { t: Translator, call: HostCa
 async function callRemoteHost(ctx: ClientContext, method: string, args: Record<string, unknown> = {}): Promise<unknown> { return callDshHost(ctx, `${remoteNamespace}/${method}`, args) }
 async function callDshHost(ctx: ClientContext, endpoint: string, args: Record<string, unknown> = {}): Promise<unknown> { const result = await ctx.connection.rpc.call('/api', endpoint, { args }); if (result.ok) return result.value; throw new Error(result.error?.message ?? `Remote call ${endpoint} failed.`) }
 function insertStyles(): (() => void) | void { if (typeof document === 'undefined' || !document.head) return; const existing = document.head.querySelector('style[data-dsh-remote-access-styles]'); if (existing) return; const style = document.createElement('style'); style.dataset.dshRemoteAccessStyles=''; style.textContent=css; document.head.append(style); return () => style.remove() }
-export function createClientModule(React: ReactLike) { return { inject: ['slots','locale','connection'], apply(ctx: ClientContext) { ctx.effect(() => insertStyles()); ctx.effect(() => ctx.locale.register(localeNamespace,dictionaries)); const t=ctx.locale.bind(localeNamespace); const call:HostCall=(method,args)=>callRemoteHost(ctx,method,(args as Record<string,unknown>|undefined)??{}); const dshCall:HostCall=(method,args)=>callDshHost(ctx,method,(args as Record<string,unknown>|undefined)??{}); ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({name:'settings.section',id:sectionId,order:80,label:()=>t('title'),inject:()=>({t,call,dshCall,React})},SettingsSection))) } } }
+export function createClientModule(React: ReactLike) { return { inject: ['slots','locale','connection'], apply(ctx: ClientContext) { ctx.effect(() => insertStyles()); ctx.effect(() => ctx.locale.register(localeNamespace,dictionaries)); const t=ctx.locale.bind(localeNamespace); const call:HostCall=(method,args)=>callRemoteHost(ctx,method,(args as Record<string,unknown>|undefined)??{}); ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({name:'settings.section',id:sectionId,order:80,label:()=>t('title'),inject:()=>({t,call,React})},SettingsSection))) } } }
 export const clientModule = { packageId, sectionId, css }

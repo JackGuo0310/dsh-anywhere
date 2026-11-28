@@ -320,7 +320,7 @@
   };
 
   // src/version.generated.ts
-  var pluginVersion = "0.3.1";
+  var pluginVersion = "0.3.2";
 
   // src/client-module.ts
   var sectionId = "dsh-remote-access";
@@ -435,7 +435,7 @@ select.dra-input{appearance:auto}
     if (form.tunnelProvider === "custom" && !String(form.customCommand).trim()) return t("customCommandRequired");
     return void 0;
   }
-  function SettingsSection({ t, call, dshCall, React }) {
+  function SettingsSection({ t, call, React }) {
     const h = React.createElement;
     const [status, setStatus] = React.useState({});
     const [form, setForm] = React.useState({ ...defaults });
@@ -798,11 +798,11 @@ select.dra-input{appearance:auto}
           button("revokeSessions", () => void invoke("revokeAllSessions"), { disabled: !!busy || !status.running })
         )
       ),
-      h(UsersSection, { t, call, dshCall, React }),
+      h(UsersSection, { t, call, React }),
       accountGroup
     );
   }
-  function UsersSection({ t, call, dshCall, React }) {
+  function UsersSection({ t, call, React }) {
     const h = React.createElement;
     const [users, setUsers] = React.useState([]);
     const [workspaces, setWorkspaces] = React.useState([]);
@@ -829,8 +829,8 @@ select.dra-input{appearance:auto}
         setGrants([]);
       }
       try {
-        const listed = objectOf(await dshCall("workspace/list"));
-        setWorkspaces((Array.isArray(listed.items) ? listed.items : []).map((item) => ({
+        const listed = objectOf(await call("listWorkspaces"));
+        setWorkspaces((Array.isArray(listed.workspaces) ? listed.workspaces : []).map((item) => ({
           workspaceId: text(item.workspaceId),
           title: text(item.title) || text(item.path),
           path: text(item.path),
@@ -839,7 +839,7 @@ select.dra-input{appearance:auto}
       } catch {
         setWorkspaces([]);
       }
-    }, [call, dshCall]);
+    }, [call]);
     React.useEffect(() => {
       void load();
     }, [load]);
@@ -1009,8 +1009,7 @@ select.dra-input{appearance:auto}
       ctx.effect(() => ctx.locale.register(localeNamespace, dictionaries));
       const t = ctx.locale.bind(localeNamespace);
       const call = (method, args) => callRemoteHost(ctx, method, args ?? {});
-      const dshCall = (method, args) => callDshHost(ctx, method, args ?? {});
-      ctx.effect(() => ctx.slots.inject("settings.section", () => ctx.slots.register({ name: "settings.section", id: sectionId, order: 80, label: () => t("title"), inject: () => ({ t, call, dshCall, React }) }, SettingsSection)));
+      ctx.effect(() => ctx.slots.inject("settings.section", () => ctx.slots.register({ name: "settings.section", id: sectionId, order: 80, label: () => t("title"), inject: () => ({ t, call, React }) }, SettingsSection)));
     } };
   }
 

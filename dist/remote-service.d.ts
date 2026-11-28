@@ -31,6 +31,12 @@ export declare class RemoteAccessService extends TypertRemoteService {
      */
     private startSavedTunnel;
     secretStatus(): Promise<unknown>;
+    /**
+     * List the Host's registered projects for the assignment picker. DSH publishes no
+     * `workspace/list` Remote endpoint — only the `workspace/follow` stream — so the Host
+     * reads its own registry instead of reconstructing the baseline from a stream.
+     */
+    listWorkspaces(): Promise<unknown>;
     listWorkspaceGrants(): Promise<unknown>;
     /**
      * Share one project with one or more users. The project is always assigned

@@ -345,6 +345,21 @@ test('saving "start with DSH" starts the tunnel on that save and a remount re-ad
   }
 })
 
+test('the assignment picker lists the Host project registry', async () => {
+  const ctx = new Context()
+  ;(ctx as unknown as { get(name: string): unknown }).get = (name: string) => name === 'workspaceRegistry'
+    ? { list: () => [{ id: 'w1', title: '项目一', path: 'D:/one', sessionIds: ['s1', 's2'] }, { id: 'w2', sessionIds: [] }] }
+    : undefined
+  const service = new RemoteAccessService(ctx, assertSafeConfig({ listenPort: 4173 }))
+  // DSH has no `workspace/list` Remote endpoint; the picker reads this Host method instead.
+  assert.deepEqual(await service.listWorkspaces(), {
+    workspaces: [
+      { workspaceId: 'w1', title: '项目一', path: 'D:/one', sessionIds: ['s1', 's2'] },
+      { workspaceId: 'w2', title: 'w2', path: '', sessionIds: [] },
+    ],
+  })
+})
+
 test('upstream authentication collects the entry URL published for every exchange', async () => {
   const issued = 'dsh-auth-example=v1.secret.signature'
   const upstreamPort = await freePort()

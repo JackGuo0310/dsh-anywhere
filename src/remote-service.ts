@@ -27,6 +27,10 @@ type EntryUrlHost = {
 /** Hosts before that change still mint the same URL from their Connection service. */
 type ConnectionAuth = { authenticatedUrl?(baseUrl: string): string }
 
+/** The DSH project registry, read structurally so an older or newer Host still answers. */
+type WorkspaceRegistryEntry = { id?: string, workspaceId?: string, title?: string, path?: string, sessionIds?: string[] }
+type WorkspaceRegistry = { list(): WorkspaceRegistryEntry[] }
+
 /**
  * Collect this host's current Web entry URL. The launch token is minted per process, so the
  * URL is published and read on every exchange and never cached. The origin, path and token
@@ -224,6 +228,25 @@ export class RemoteAccessService extends TypertRemoteService {
     const result: Record<string, unknown> = {}
     for (const [key, ref] of Object.entries(refs)) result[key] = ref ? await credentials.describe(ref) : { configured: false, writable: true }
     return result
+  }
+
+  /**
+   * List the Host's registered projects for the assignment picker. DSH publishes no
+   * `workspace/list` Remote endpoint — only the `workspace/follow` stream — so the Host
+   * reads its own registry instead of reconstructing the baseline from a stream.
+   */
+  @Remote('listWorkspaces')
+  async listWorkspaces(): Promise<unknown> {
+    const registry = this.ctx.get('workspaceRegistry') as WorkspaceRegistry | undefined
+    if (!registry || typeof registry.list !== 'function') return { workspaces: [] }
+    const workspaces = registry.list().flatMap((workspace) => {
+      const workspaceId = typeof workspace.id === 'string' ? workspace.id : workspace.workspaceId
+      if (!workspaceId) return []
+      const path = typeof workspace.path === 'string' ? workspace.path : ''
+      const title = typeof workspace.title === 'string' && workspace.title.length > 0 ? workspace.title : path || workspaceId
+      return [{ workspaceId, title, path, sessionIds: [...(workspace.sessionIds ?? [])] }]
+    })
+    return { workspaces }
   }
 
   @Remote('listWorkspaceGrants')
