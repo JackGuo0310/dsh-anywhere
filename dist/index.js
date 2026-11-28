@@ -4,9 +4,11 @@ import { RemoteAccessService } from './remote-service.js';
 export { CONFIG_VERSION, assertSafeConfig, configSchema, migrateConfig } from './config.js';
 /**
  * DSH Host plugin entry point. The gateway lifecycle is intentionally separate
- * from DSH's own webserver so it never exposes the original listener.
+ * from DSH's own webserver so it never exposes the original listener. `connection`
+ * is not injected: the upstream entry URL is published by `webserver/entry-url`
+ * (DSH 0.2.2-rc.2 and later) and only older hosts consult Connection for it.
  */
-export const inject = ['configEditor', 'credentials', 'typertGateway', 'connection'];
+export const inject = ['configEditor', 'credentials', 'typertGateway'];
 export async function apply(ctx, rawConfig) {
     const config = assertSafeConfig(rawConfig);
     const service = new RemoteAccessService(ctx, config);

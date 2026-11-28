@@ -12,7 +12,36 @@ import { ADMIN_USER_ID, secretRefForUser, toUserMeta, type UserRecord } from './
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 
-type ConnectionAuth = { authenticatedUrl(baseUrl: string): string }
+/**
+ * DSH dropped `Connection.authenticatedUrl` when Web authentication became mandatory: the
+ * launch token is now published on request through the `webserver/entry-url` event, which no
+ * installed peer package types. The host is therefore read structurally, exactly like the
+ * other optional services in this file.
+ */
+type WebEntry = { url: string }
+type EntryUrlHost = {
+  get(name: string): unknown
+  emit(thisArg: unknown, event: string, baseUrl: string, entries: WebEntry[]): void
+}
+
+/** Hosts before that change still mint the same URL from their Connection service. */
+type ConnectionAuth = { authenticatedUrl?(baseUrl: string): string }
+
+/**
+ * Collect this host's current Web entry URL. The launch token is minted per process, so the
+ * URL is published and read on every exchange and never cached. The origin, path and token
+ * shape stay validated by `upstream-auth` before the token leaves the loopback link.
+ */
+function publishedEntryUrl(ctx: Context, baseUrl: string): string {
+  const host = ctx as unknown as Partial<EntryUrlHost>
+  const webServer = typeof host.get === 'function' ? host.get('webServer') : undefined
+  if (webServer === undefined || typeof host.emit !== 'function') throw new Error('remote-access: the DSH web server is unavailable')
+  const entries: WebEntry[] = []
+  host.emit(webServer, 'webserver/entry-url', baseUrl, entries)
+  const entry = entries.find((candidate) => /[?&]token=/.test(candidate?.url ?? ''))
+  if (!entry) throw new Error('remote-access: no token entry published upstream')
+  return entry.url
+}
 
 type Credentials = {
   resolve(ref: string): Promise<{ value: string } | undefined>

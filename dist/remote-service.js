@@ -41,6 +41,23 @@ import { detectTailscale } from './network/tailscale.js';
 import { hashPassword } from './security/password.js';
 import { ADMIN_USER_ID, secretRefForUser, toUserMeta } from './security/users.js';
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
+/**
+ * Collect this host's current Web entry URL. The launch token is minted per process, so the
+ * URL is published and read on every exchange and never cached. The origin, path and token
+ * shape stay validated by `upstream-auth` before the token leaves the loopback link.
+ */
+function publishedEntryUrl(ctx, baseUrl) {
+    const host = ctx;
+    const webServer = typeof host.get === 'function' ? host.get('webServer') : undefined;
+    if (webServer === undefined || typeof host.emit !== 'function')
+        throw new Error('remote-access: the DSH web server is unavailable');
+    const entries = [];
+    host.emit(webServer, 'webserver/entry-url', baseUrl, entries);
+    const entry = entries.find((candidate) => /[?&]token=/.test(candidate?.url ?? ''));
+    if (!entry)
+        throw new Error('remote-access: no token entry published upstream');
+    return entry.url;
+}
 function redactConfig(config) {
     return {
         ...config,

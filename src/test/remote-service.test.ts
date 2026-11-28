@@ -8,7 +8,7 @@ import { hostedGateway, hostTiming, shutdownGateway } from '../gateway/host.js'
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 import { assertSafeConfig, isTailscaleAddress } from '../config.js'
-import { verifyPassword } from '../security/password.js'
+import { verifyPassword, hashPassword } from '../security/password.js'
 
 async function freePort(): Promise<number> {
   const probe = createServer()
@@ -27,7 +27,7 @@ test('a bind failure leaves no gateway behind and the port is reusable', async (
   blocker.listen(port, '127.0.0.1')
   await once(blocker, 'listening')
   const ctx = new Context()
-  ;(ctx as unknown as { get(name: string): unknown }).get = (name: string) => name === 'credentials' ? { resolve: async () => undefined } : name === 'connection' ? { authenticatedUrl: (url: string) => url + '?token=test' } : undefined
+  ;(ctx as unknown as { get(name: string): unknown }).get = (name: string) => name === 'credentials' ? { resolve: async () => undefined } : undefined
   const service = new RemoteAccessService(ctx, config)
   try {
     await assert.rejects(() => service.start(), /EADDRINUSE/)
@@ -49,7 +49,7 @@ test('a configuration remount re-adopts the running gateway instead of restartin
     const ctx = new Context()
     ;(ctx as unknown as { get(name: string): unknown }).get = (name: string) => name === 'credentials'
       ? { resolve: async () => undefined }
-      : name === 'connection' ? { authenticatedUrl: (url: string) => `${url}?token=test` } : undefined
+      : undefined
     return ctx
   }
   const config = assertSafeConfig({ enabled: true, listenPort: port, adminPasswordSecretRef: 'DSH_REMOTE_ADMIN_HASH' })
@@ -77,7 +77,7 @@ test('a disposal whose re-apply is delayed still keeps the gateway', async () =>
     const ctx = new Context()
     ;(ctx as unknown as { get(name: string): unknown }).get = (name: string) => name === 'credentials'
       ? { resolve: async () => undefined }
-      : name === 'connection' ? { authenticatedUrl: (url: string) => `${url}?token=test` } : undefined
+      : undefined
     return ctx
   }
   const config = assertSafeConfig({ enabled: true, listenPort: port, adminPasswordSecretRef: 'DSH_REMOTE_ADMIN_HASH' })
@@ -107,7 +107,7 @@ test('a disposal with no re-apply stops the gateway after the grace period', asy
   const ctx = new Context()
   ;(ctx as unknown as { get(name: string): unknown }).get = (name: string) => name === 'credentials'
     ? { resolve: async () => undefined }
-    : name === 'connection' ? { authenticatedUrl: (url: string) => `${url}?token=test` } : undefined
+    : undefined
   const service = new RemoteAccessService(ctx, assertSafeConfig({ enabled: true, listenPort: port, adminPasswordSecretRef: 'DSH_REMOTE_ADMIN_HASH' }))
   await service.start()
   const timing = { ...hostTiming }
@@ -130,7 +130,7 @@ test('turning the tunnel switch off stops the tunnel but keeps its settings', as
   const ctx = new Context()
   ;(ctx as unknown as { get(name: string): unknown }).get = (name: string) => name === 'credentials'
     ? { resolve: async () => ({ value: 'token' }), describe: async () => ({ configured: true, writable: true }), set: async () => {} }
-    : name === 'connection' ? { authenticatedUrl: (url: string) => `${url}?token=test` } : undefined
+    : undefined
   const frp = { executablePath: process.execPath, serverAddress: 'frps.example.test', serverPort: 7000, authMethod: 'token' as const, tokenSecretRef: 'DSH_REMOTE_FRP_TOKEN', transport: 'http' as const, customDomain: 'dsh.example.com', tlsEnabled: true, startWithDsh: false }
   const service = new RemoteAccessService(ctx, assertSafeConfig({ enabled: true, listenPort: port, tunnelEnabled: false, frp, adminPasswordSecretRef: 'DSH_REMOTE_ADMIN_HASH' }))
   await service.start()
@@ -242,7 +242,6 @@ test('saving configuration remounts the gateway on the new listener without a DS
         async describe(ref: string) { return { configured: values.has(ref), writable: true } },
         async set(ref: string, value: string) { values.set(ref, value) },
       }
-    : name === 'connection' ? { authenticatedUrl: (url: string) => `${url}?token=test` }
     : name === 'configEditor'
       ? {
           entries: () => [{ options: { id: 'dsh-remote-access', name: '@dsh-community/dsh-remote-access' } }],
@@ -316,8 +315,7 @@ test('saving "start with DSH" starts the tunnel on that save and a remount re-ad
     ;(ctx as unknown as { get(name: string): unknown }).get = (name: string) => name === 'credentials'
       ? credentials
       : name === 'configEditor' ? configEditor
-        : name === 'connection' ? { authenticatedUrl: (url: string) => `${url}?token=test` }
-          : undefined
+        : undefined
     return new RemoteAccessService(ctx, assertSafeConfig(config))
   }
   const config = {
@@ -344,5 +342,63 @@ test('saving "start with DSH" starts the tunnel on that save and a remount re-ad
     await second.stop()
   } finally {
     await first.stop()
+  }
+})
+
+test('upstream authentication collects the entry URL published for every exchange', async () => {
+  const issued = 'dsh-auth-example=v1.secret.signature'
+  const upstreamPort = await freePort()
+  const upstream = createServer((req, res) => {
+    if (req.url === '/?token=published-token' && req.headers.host === `127.0.0.1:${upstreamPort}`) {
+      res.writeHead(303, { location: './', 'set-cookie': `${issued}; Path=/; HttpOnly` })
+      res.end()
+      return
+    }
+    res.writeHead(req.headers.cookie === issued ? 200 : 401, { 'content-type': 'text/html; charset=utf-8' })
+    res.end('<h1>Private DSH</h1>')
+  })
+  upstream.listen(upstreamPort, '127.0.0.1')
+  await once(upstream, 'listening')
+  const passwordHash = await hashPassword('correct horse battery staple')
+  const webServer = {}
+  const published: string[] = []
+  const ctx = new Context()
+  ;(ctx as unknown as { get(name: string): unknown }).get = (name: string) => name === 'credentials'
+    ? { resolve: async (ref: string) => ref === 'DSH_REMOTE_ADMIN_HASH' ? { value: passwordHash } : undefined }
+    : name === 'webServer' ? webServer : undefined
+  // The host publishes its entry URL on the event bus with the WebServer as subject.
+  const on = ctx.on.bind(ctx) as unknown as (name: string, listener: (baseUrl: string, entries: { url: string }[]) => void) => void
+  on('webserver/entry-url', (baseUrl, entries) => {
+    published.push(baseUrl)
+    entries.push({ url: `${baseUrl}?token=published-token` })
+  })
+  const port = await freePort()
+  const service = new RemoteAccessService(ctx, assertSafeConfig({
+    enabled: true, listenPort: port, target: { host: '127.0.0.1', port: upstreamPort, protocol: 'http' }, adminPasswordSecretRef: 'DSH_REMOTE_ADMIN_HASH',
+  }))
+  const base = `http://127.0.0.1:${port}`
+  const login = async () => {
+    const response = await fetch(`${base}/_dsh_remote/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: base },
+      body: JSON.stringify({ username: 'admin', password: 'correct horse battery staple' }),
+    })
+    assert.equal(response.status, 200)
+    const cookie = response.headers.get('set-cookie')?.split(';')[0]
+    assert.ok(cookie)
+    return cookie
+  }
+  await service.start()
+  try {
+    const page = await fetch(`${base}/`, { headers: { cookie: await login(), accept: 'text/html' } })
+    assert.match(await page.text(), /Private DSH/)
+    // The published base stays the gateway's loopback target, which the exchange validates.
+    assert.deepEqual(published, [`http://127.0.0.1:${upstreamPort}/`])
+    // The launch token changes with every host process, so a new session must not reuse a URL.
+    service.revokeAllSessions()
+    assert.match(await (await fetch(`${base}/`, { headers: { cookie: await login(), accept: 'text/html' } })).text(), /Private DSH/)
+    assert.equal(published.length, 2)
+  } finally {
+    await service.stop()
+    await new Promise<void>((resolve) => upstream.close(() => resolve()))
   }
 })

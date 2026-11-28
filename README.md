@@ -6,7 +6,7 @@
 
 ## 访问能力与统一安全边界
 
-所有 DSH 页面与 API 路径都先经过**登录网关**；未登录的浏览器导航显示中文登录页，API 返回 401，`favicon.ico` 由网关直接响应。网关对 HTTP、SSE、WebSocket upgrade 和 API 统一执行会话认证与 Host 校验；写请求按浏览器 Origin/Fetch Metadata/Referer 判定同源，网关自己的退出操作另用 CSRF token。网关使用 DSH Connection 的启动令牌在本机**私下**交换上游认证 Cookie，不向浏览器转发令牌或上游 Cookie。原始 DSH Web 端口必须保持 loopback/防火墙隔离；插件启用时目标限定为本地 HTTP 监听器；浏览器仍可能直接访问同一主机的不同端口，Cookie 本身不受端口隔离。
+所有 DSH 页面与 API 路径都先经过**登录网关**；未登录的浏览器导航显示中文登录页，API 返回 401，`favicon.ico` 由网关直接响应。网关对 HTTP、SSE、WebSocket upgrade 和 API 统一执行会话认证与 Host 校验；写请求按浏览器 Origin/Fetch Metadata/Referer 判定同源，网关自己的退出操作另用 CSRF token。网关在每次兑换时现场收集 DSH 发布的本进程入口令牌，在本机**私下**交换上游认证 Cookie，不向浏览器转发令牌或上游 Cookie。原始 DSH Web 端口必须保持 loopback/防火墙隔离；插件启用时目标限定为本地 HTTP 监听器；浏览器仍可能直接访问同一主机的不同端口，Cookie 本身不受端口隔离。
 
 四种访问方式**互相独立**，各自启停、保存后即时生效，且**共用同一个端口号**——本机、局域网、Tailscale 是同一端口绑定到不同网卡地址，公网隧道不占本地端口：
 
@@ -60,6 +60,8 @@
 - `@deepseek-ai/dsh-typert-protocol`：`^0.2.1-alpha.4`
 
 安装前请确认目标 DSH profile 提供的 peer 版本不低于以上要求；不兼容的大版本不应通过忽略 peer 依赖警告强行安装。
+
+`0.2.2-rc.2` 起 DSH 要求 Web 入口登录，并把入口令牌从 Connection 移到 `webserver/entry-url` 事件：本插件优先在该事件上现场收集令牌，仅在旧宿主上回退到 `Connection.authenticatedUrl()`。
 
 ## 安装（Git tag）
 
