@@ -90,6 +90,7 @@ let RemoteAccessService = (() => {
     let _saveConfig_decorators;
     let _secretStatus_decorators;
     let _listWorkspaces_decorators;
+    let _sessionTitles_decorators;
     let _listWorkspaceGrants_decorators;
     let _assignWorkspace_decorators;
     let _revokeWorkspace_decorators;
@@ -114,6 +115,7 @@ let RemoteAccessService = (() => {
             _saveConfig_decorators = [Remote('saveCommonConfig')];
             _secretStatus_decorators = [Remote('secretStatus')];
             _listWorkspaces_decorators = [Remote('listWorkspaces')];
+            _sessionTitles_decorators = [Remote('sessionTitles')];
             _listWorkspaceGrants_decorators = [Remote('listWorkspaceGrants')];
             _assignWorkspace_decorators = [Remote('assignWorkspace')];
             _revokeWorkspace_decorators = [Remote('revokeWorkspace')];
@@ -135,6 +137,7 @@ let RemoteAccessService = (() => {
             __esDecorate(this, null, _saveConfig_decorators, { kind: "method", name: "saveConfig", static: false, private: false, access: { has: obj => "saveConfig" in obj, get: obj => obj.saveConfig }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _secretStatus_decorators, { kind: "method", name: "secretStatus", static: false, private: false, access: { has: obj => "secretStatus" in obj, get: obj => obj.secretStatus }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _listWorkspaces_decorators, { kind: "method", name: "listWorkspaces", static: false, private: false, access: { has: obj => "listWorkspaces" in obj, get: obj => obj.listWorkspaces }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _sessionTitles_decorators, { kind: "method", name: "sessionTitles", static: false, private: false, access: { has: obj => "sessionTitles" in obj, get: obj => obj.sessionTitles }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _listWorkspaceGrants_decorators, { kind: "method", name: "listWorkspaceGrants", static: false, private: false, access: { has: obj => "listWorkspaceGrants" in obj, get: obj => obj.listWorkspaceGrants }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _assignWorkspace_decorators, { kind: "method", name: "assignWorkspace", static: false, private: false, access: { has: obj => "assignWorkspace" in obj, get: obj => obj.assignWorkspace }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _revokeWorkspace_decorators, { kind: "method", name: "revokeWorkspace", static: false, private: false, access: { has: obj => "revokeWorkspace" in obj, get: obj => obj.revokeWorkspace }, metadata: _metadata }, null, _instanceExtraInitializers);
@@ -322,6 +325,28 @@ let RemoteAccessService = (() => {
                 return [{ workspaceId, title, path, sessionIds: [...(workspace.sessionIds ?? [])] }];
             });
             return { workspaces };
+        }
+        /**
+         * Titles for the sessions the assignment picker is about to show. Reading one
+         * page at a time keeps the log fold off the settings page's first render.
+         */
+        async sessionTitles(request) {
+            const requested = Array.isArray(request?.sessionIds)
+                ? request.sessionIds.filter((id) => typeof id === 'string' && id.length > 0).slice(0, 50)
+                : [];
+            const titles = {};
+            const query = this.ctx.get('sessionQuery');
+            if (requested.length > 0 && query && typeof query.readTitle === 'function') {
+                await Promise.all(requested.map(async (sessionId) => {
+                    try {
+                        const snapshot = await query.readTitle(sessionId);
+                        if (snapshot && typeof snapshot.title === 'string' && snapshot.title.length > 0)
+                            titles[sessionId] = snapshot.title;
+                    }
+                    catch { /* a missing title keeps the session id as its label. */ }
+                }));
+            }
+            return { titles };
         }
         async listWorkspaceGrants() {
             const grants = this.gateway?.listWorkspaceGrants() ?? this.config.workspaceGrants.map((grant) => ({ ...grant }));

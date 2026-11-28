@@ -120,6 +120,10 @@
       "noGrants": "No project assignments yet.",
       "projectOnly": "Project only",
       "sessionsSharedCount": "{count} sessions shared",
+      "pagePrev": "Previous",
+      "pageNext": "Next",
+      "pageOf": "Page {page} of {pages}",
+      "adminAlwaysVisible": "Administrators always see every project; no assignment is needed.",
       "subuserNote": "You only see the sessions and projects you created. Access and user settings are maintained by an administrator.",
       "modeDisabled": "Disabled",
       "boundTo": "Bound to",
@@ -277,6 +281,10 @@
       "noGrants": "\u6682\u65E0\u9879\u76EE\u5206\u914D\u3002",
       "projectOnly": "\u4EC5\u9879\u76EE",
       "sessionsSharedCount": "\u5171\u4EAB {count} \u4E2A\u4F1A\u8BDD",
+      "pagePrev": "\u4E0A\u4E00\u9875",
+      "pageNext": "\u4E0B\u4E00\u9875",
+      "pageOf": "\u7B2C {page}/{pages} \u9875",
+      "adminAlwaysVisible": "\u7BA1\u7406\u5458\u59CB\u7EC8\u53EF\u89C1\u5168\u90E8\u9879\u76EE\uFF0C\u4E0D\u9700\u8981\u5206\u914D\u3002",
       "subuserNote": "\u4F60\u53EA\u80FD\u770B\u5230\u81EA\u5DF1\u521B\u5EFA\u7684\u4F1A\u8BDD\u4E0E\u9879\u76EE\u3002\u8BBF\u95EE\u4E0E\u7528\u6237\u8BBE\u7F6E\u7531\u7BA1\u7406\u5458\u7EF4\u62A4\u3002",
       "modeDisabled": "\u672A\u542F\u7528",
       "boundTo": "\u5DF2\u7ED1\u5B9A",
@@ -320,7 +328,7 @@
   };
 
   // src/version.generated.ts
-  var pluginVersion = "0.3.2";
+  var pluginVersion = "0.3.3";
 
   // src/client-module.ts
   var sectionId = "dsh-remote-access";
@@ -802,6 +810,7 @@ select.dra-input{appearance:auto}
       accountGroup
     );
   }
+  var sessionPageSize = 10;
   function UsersSection({ t, call, React }) {
     const h = React.createElement;
     const [users, setUsers] = React.useState([]);
@@ -816,6 +825,8 @@ select.dra-input{appearance:auto}
     const [selectedWorkspace, setSelectedWorkspace] = React.useState("");
     const [selectedUsers, setSelectedUsers] = React.useState({});
     const [selectedSessions, setSelectedSessions] = React.useState({});
+    const [sessionPage, setSessionPage] = React.useState(0);
+    const [sessionTitles, setSessionTitles] = React.useState({});
     const load = React.useCallback(async () => {
       try {
         const u = objectOf(await call("listUsers"));
@@ -919,8 +930,32 @@ select.dra-input{appearance:auto}
       )
     );
     const current = workspaces.find((workspace) => workspace.workspaceId === selectedWorkspace);
+    const assignableUsers = users.filter((user) => user.role !== "admin");
+    const pageSessions = current ? current.sessionIds.slice(sessionPage * sessionPageSize, sessionPage * sessionPageSize + sessionPageSize) : [];
+    const pageCount = current ? Math.max(1, Math.ceil(current.sessionIds.length / sessionPageSize)) : 1;
+    React.useEffect(() => {
+      if (pageSessions.length === 0) return;
+      let live = true;
+      void (async () => {
+        try {
+          const listed = objectOf(await call("sessionTitles", { request: { sessionIds: pageSessions } }));
+          const titles = listed.titles && typeof listed.titles === "object" && !Array.isArray(listed.titles) ? listed.titles : {};
+          if (!live) return;
+          setSessionTitles((previous) => {
+            const next = { ...previous };
+            for (const [sessionId, title] of Object.entries(titles)) if (typeof title === "string" && title.length > 0) next[sessionId] = title;
+            return next;
+          });
+        } catch {
+        }
+      })();
+      return () => {
+        live = false;
+      };
+    }, [call, current, sessionPage]);
     const chooseWorkspace = (workspaceId) => {
       setSelectedWorkspace(workspaceId);
+      setSessionPage(0);
       const workspace = workspaces.find((item) => item.workspaceId === workspaceId);
       const sessions = {};
       for (const sessionId of workspace?.sessionIds ?? []) sessions[sessionId] = true;
@@ -970,17 +1005,25 @@ select.dra-input{appearance:auto}
       h("p", { className: "dra-groupDesc", key: "grants-desc" }, t("workspaceAssignmentBody")),
       workspaces.length ? selectRaw("dra-grant-workspace", "project", selectedWorkspace, [["", ""], ...workspaces.map((workspace) => [workspace.workspaceId, `${workspace.title} \xB7 ${workspace.path}`])], chooseWorkspace) : h("p", { className: "dra-empty", key: "no-workspaces" }, t("noWorkspaces")),
       current ? h("div", { className: "dra-row", key: "grant-users-title" }, h("div", { className: "dra-rowText" }, h("span", { className: "dra-title" }, t("assignTo")))) : null,
-      ...current ? users.map((user) => checkboxRow(`grant-user-${user.id}`, user.username, selectedUsers[user.id] === true, () => setSelectedUsers((previous) => ({ ...previous, [user.id]: !previous[user.id] })))) : [],
+      ...current ? assignableUsers.map((user) => checkboxRow(`grant-user-${user.id}`, user.username, selectedUsers[user.id] === true, () => setSelectedUsers((previous) => ({ ...previous, [user.id]: !previous[user.id] })))) : [],
+      current && assignableUsers.length === 0 ? h("p", { className: "dra-empty", key: "no-assignable" }, t("adminAlwaysVisible")) : null,
       current && current.sessionIds.length ? h("div", { className: "dra-row", key: "grant-sessions-title" }, h("div", { className: "dra-rowText" }, h("span", { className: "dra-title" }, t("sessionsToShare")))) : null,
-      ...current ? current.sessionIds.map((sessionId) => checkboxRow(`grant-session-${sessionId}`, sessionId, selectedSessions[sessionId] !== false, () => setSelectedSessions((previous) => ({ ...previous, [sessionId]: previous[sessionId] === false })))) : [],
+      ...pageSessions.map((sessionId) => checkboxRow(`grant-session-${sessionId}`, sessionTitles[sessionId] ?? sessionId, selectedSessions[sessionId] !== false, () => setSelectedSessions((previous) => ({ ...previous, [sessionId]: previous[sessionId] === false })))),
+      current && pageCount > 1 ? h(
+        "div",
+        { className: "dra-actions", key: "grant-session-pager" },
+        button("pagePrev", () => setSessionPage((page) => Math.max(0, page - 1)), { small: true, outline: true, disabled: !!busy || sessionPage === 0, key: "page-prev" }),
+        h("span", { className: "dra-desc", key: "page-indicator" }, t("pageOf").replace("{page}", String(sessionPage + 1)).replace("{pages}", String(pageCount))),
+        button("pageNext", () => setSessionPage((page) => Math.min(pageCount - 1, page + 1)), { small: true, outline: true, disabled: !!busy || sessionPage >= pageCount - 1, key: "page-next" })
+      ) : null,
       current ? h(
         "div",
         { className: "dra-actions", key: "assign" },
         button("assignWorkspace", () => {
-          const userIds = users.filter((user) => selectedUsers[user.id] === true).map((user) => user.id);
+          const userIds = assignableUsers.filter((user) => selectedUsers[user.id] === true).map((user) => user.id);
           const sessionIds = current.sessionIds.filter((sessionId) => selectedSessions[sessionId] !== false);
           void run("assignWorkspace", { request: { workspaceId: current.workspaceId, userIds, sessionIds } }, "workspaceAssigned");
-        }, { primary: true, disabled: !!busy || users.every((user) => selectedUsers[user.id] !== true) })
+        }, { primary: true, disabled: !!busy || assignableUsers.every((user) => selectedUsers[user.id] !== true) })
       ) : null,
       ...grants.length ? grants.map(grantRow) : [h("p", { className: "dra-empty", key: "no-grants" }, t("noGrants"))]
     );

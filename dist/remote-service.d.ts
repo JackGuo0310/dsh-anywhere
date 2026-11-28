@@ -37,6 +37,13 @@ export declare class RemoteAccessService extends TypertRemoteService {
      * reads its own registry instead of reconstructing the baseline from a stream.
      */
     listWorkspaces(): Promise<unknown>;
+    /**
+     * Titles for the sessions the assignment picker is about to show. Reading one
+     * page at a time keeps the log fold off the settings page's first render.
+     */
+    sessionTitles(request: {
+        sessionIds?: unknown;
+    }): Promise<unknown>;
     listWorkspaceGrants(): Promise<unknown>;
     /**
      * Share one project with one or more users. The project is always assigned

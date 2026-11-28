@@ -188,7 +188,7 @@ export class MuxFilter {
         const message = parsed;
         if (message.type !== 'open' || typeof message.streamId !== 'string' || typeof message.endpoint !== 'string')
             return;
-        this.streams.set(message.streamId, { endpoint: message.endpoint, workspaces: new Map(), order: [], archived: [], pinned: [] });
+        this.streams.set(message.streamId, { endpoint: message.endpoint, workspaces: new Map(), order: [], archived: [], pinned: [], deliveredBaseline: false });
     }
     /** Forget a finished stream so long-lived connections do not accumulate state. */
     noteStreamEnd(parsed) {
@@ -209,8 +209,16 @@ export class MuxFilter {
         if (!stream)
             return parsed;
         if (stream.endpoint === 'workspace/follow') {
+            const incoming = frame.value && typeof frame.value === 'object' && !Array.isArray(frame.value) ? frame.value : undefined;
             this.applyWorkspaceFrame(stream, frame.value);
-            return { type: 'item', streamId: frame.streamId, value: { type: 'replace', value: this.workspaceBaseline(stream) } };
+            const baseline = this.workspaceBaseline(stream);
+            // The Client's snapshot stream accepts `baseline` only as its opening frame and
+            // rejects any update before one, so the Host's first baseline must stay a
+            // baseline. Every later change is a complete `replace`, which the protocol allows.
+            const opening = incoming?.type === 'baseline' && !stream.deliveredBaseline;
+            if (incoming?.type === 'baseline')
+                stream.deliveredBaseline = true;
+            return { type: 'item', streamId: frame.streamId, value: opening ? { type: 'baseline', value: baseline } : { type: 'replace', value: baseline } };
         }
         if (stream.endpoint === 'session/control') {
             const value = frame.value;

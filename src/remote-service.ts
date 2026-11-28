@@ -31,6 +31,9 @@ type ConnectionAuth = { authenticatedUrl?(baseUrl: string): string }
 type WorkspaceRegistryEntry = { id?: string, workspaceId?: string, title?: string, path?: string, sessionIds?: string[] }
 type WorkspaceRegistry = { list(): WorkspaceRegistryEntry[] }
 
+/** Session titles live in the Host's own query service; DSH exposes no Remote endpoint for them. */
+type SessionTitleQuery = { readTitle(sessionId: string): Promise<{ title?: string } | undefined> }
+
 /**
  * Collect this host's current Web entry URL. The launch token is minted per process, so the
  * URL is published and read on every exchange and never cached. The origin, path and token
@@ -247,6 +250,28 @@ export class RemoteAccessService extends TypertRemoteService {
       return [{ workspaceId, title, path, sessionIds: [...(workspace.sessionIds ?? [])] }]
     })
     return { workspaces }
+  }
+
+  /**
+   * Titles for the sessions the assignment picker is about to show. Reading one
+   * page at a time keeps the log fold off the settings page's first render.
+   */
+  @Remote('sessionTitles')
+  async sessionTitles(request: { sessionIds?: unknown }): Promise<unknown> {
+    const requested = Array.isArray(request?.sessionIds)
+      ? request!.sessionIds.filter((id): id is string => typeof id === 'string' && id.length > 0).slice(0, 50)
+      : []
+    const titles: Record<string, string> = {}
+    const query = this.ctx.get('sessionQuery') as SessionTitleQuery | undefined
+    if (requested.length > 0 && query && typeof query.readTitle === 'function') {
+      await Promise.all(requested.map(async (sessionId) => {
+        try {
+          const snapshot = await query.readTitle(sessionId)
+          if (snapshot && typeof snapshot.title === 'string' && snapshot.title.length > 0) titles[sessionId] = snapshot.title
+        } catch { /* a missing title keeps the session id as its label. */ }
+      }))
+    }
+    return { titles }
   }
 
   @Remote('listWorkspaceGrants')

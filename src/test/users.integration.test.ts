@@ -365,7 +365,8 @@ test('the workspace feed hides projects the user cannot see and keeps its own em
     })
     socket.close()
     assert.equal(frame.type, 'item')
-    assert.equal(frame.value.type, 'replace')
+    // The Client's snapshot stream rejects an update before its opening baseline.
+    assert.equal(frame.value.type, 'baseline')
     const items = frame.value.value.items
     assert.deepEqual(items.map((item) => item.workspaceId).sort(), ['ws-a', 'ws-new'])
     assert.deepEqual(items.find((item) => item.workspaceId === 'ws-a')?.sessionIds, ['session-a'])
