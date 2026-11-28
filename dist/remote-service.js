@@ -40,6 +40,23 @@ import { reconcileGateway, releaseGateway, shutdownGateway } from './gateway/hos
 import { detectTailscale } from './network/tailscale.js';
 import { hashPassword } from './security/password.js';
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
+/**
+ * Collect this host's current Web entry URL. The launch token is minted per process, so the
+ * URL is published and read on every exchange and never cached. The origin, path and token
+ * shape stay validated by `upstream-auth` before the token leaves the loopback link.
+ */
+function publishedEntryUrl(ctx, baseUrl) {
+    const host = ctx;
+    const webServer = typeof host.get === 'function' ? host.get('webServer') : undefined;
+    if (webServer === undefined || typeof host.emit !== 'function')
+        throw new Error('remote-access: the DSH web server is unavailable');
+    const entries = [];
+    host.emit(webServer, 'webserver/entry-url', baseUrl, entries);
+    const entry = entries.find((candidate) => /[?&]token=/.test(candidate?.url ?? ''));
+    if (!entry)
+        throw new Error('remote-access: no token entry published upstream');
+    return entry.url;
+}
 function redactConfig(config) {
     return {
         ...config,
@@ -104,10 +121,20 @@ let RemoteAccessService = (() => {
         }
         async start() {
             const passwordHash = await this.loadPasswordHash();
-            const connection = this.ctx.get('connection');
-            if (!connection)
-                throw new Error('DSH Connection service is required to authenticate upstream browser requests.');
-            const authenticatedUrl = () => connection.authenticatedUrl(`${this.config.target.protocol}://${this.config.target.host}:${this.config.target.port}/`);
+            // The base URL must stay this gateway's loopback target: the exchange checks the origin.
+            const authenticatedUrl = () => {
+                const baseUrl = `${this.config.target.protocol}://${this.config.target.host}:${this.config.target.port}/`;
+                try {
+                    return publishedEntryUrl(this.ctx, baseUrl);
+                }
+                catch (error) {
+                    // Older hosts publish no entry URL and still hand the token out through Connection.
+                    const connection = this.ctx.get('connection');
+                    if (connection && typeof connection.authenticatedUrl === 'function')
+                        return connection.authenticatedUrl(baseUrl);
+                    throw error;
+                }
+            };
             // The gateway outlives a configuration remount; only the addresses that changed rebind.
             this.gateway = await reconcileGateway(this.config, passwordHash, authenticatedUrl);
             try {

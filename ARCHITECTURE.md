@@ -18,7 +18,7 @@ DSH Web 的 `dsh-host-webserver` 是进程内 HTTP/升级路由注册器；它�
         └─ 登录网关 RemoteGateway（每个入口一个 socket，共享同一处理器）
             ├─ 登录、会话、退出 CSRF、限速、Host/Origin 校验
             ├─ 会话按入口隔离；仅公网 HTTPS 入口的 cookie 带 Secure
-            ├─ Connection 启动令牌 → 私有上游 DSH Cookie（浏览器不可见）
+            ├─ 宿主发布的入口令牌 → 私有上游 DSH Cookie（浏览器不可见）
             ├─ HTTP / SSE / API：认证后逐流代理
             ├─ WebSocket：认证后 upgrade 与双向转发
             └─ TunnelProvider（FRP / 将来的 Cloudflare / 自定义命令）
@@ -29,7 +29,7 @@ DSH Web 的 `dsh-host-webserver` 是进程内 HTTP/升级路由注册器；它�
 
 禁用某个入口只是关闭它对应的 socket：其余入口不受影响，且不需要改动端口号。公网隧道的转发目标是网关本机监听，因此本机入口必须保持启用（配置校验会拒绝关闭它），否则隧道会绕过认证直接暴露上游 DSH。
 
-配置携带 secret **引用**而非值；FRP token 等通过 DSH credentials 服务按操作读取。密码哈希、会话记录与上游认证 Cookie 是本机受限权限运行时数据，不进入普通设置、日志或诊断输出。插件通过 Connection 的 `authenticatedUrl()` 在网关→loopback DSH 的私下链路兑换 Cookie；代理请求只转发与网关会话关联的上游 Cookie，绝不向浏览器转发 DSH 的 `Set-Cookie` 或启动令牌。保存配置经 configEditor 持久化并等待 Loader 重挂载；故禁用、修改端口、目标与密码策略不要求重启进程。
+配置携带 secret **引用**而非值；FRP token 等通过 DSH credentials 服务按操作读取。密码哈希、会话记录与上游认证 Cookie 是本机受限权限运行时数据，不进入普通设置、日志或诊断输出。插件在每次兑换时现场 emit `webserver/entry-url`（以 WebServer 为 subject），从宿主追加的入口记录里取带 `token` 的 URL，用在网关→loopback DSH 的私下链路兑换 Cookie；该令牌每个宿主进程重新签发，因此绝不缓存，只有旧宿主（`0.2.2-rc.2` 之前）才回退到 `Connection.authenticatedUrl()`。代理请求只转发与网关会话关联的上游 Cookie，绝不向浏览器转发 DSH 的 `Set-Cookie` 或启动令牌。保存配置经 configEditor 持久化并等待 Loader 重挂载；故禁用、修改端口、目标与密码策略不要求重启进程。
 
 ## 安全不变量
 

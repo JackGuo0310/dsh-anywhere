@@ -6,7 +6,7 @@
 
 ## 访问能力与统一安全边界
 
-所有 DSH 页面与 API 路径都先经过**登录网关**；未登录的浏览器导航显示中文登录页，API 返回 401，`favicon.ico` 由网关直接响应。网关对 HTTP、SSE、WebSocket upgrade 和 API 统一执行会话认证与 Host 校验；写请求按浏览器 Origin/Fetch Metadata/Referer 判定同源，网关自己的退出操作另用 CSRF token。网关使用 DSH Connection 的启动令牌在本机**私下**交换上游认证 Cookie，不向浏览器转发令牌或上游 Cookie。原始 DSH Web 端口必须保持 loopback/防火墙隔离；插件启用时目标限定为本地 HTTP 监听器；浏览器仍可能直接访问同一主机的不同端口，Cookie 本身不受端口隔离。
+所有 DSH 页面与 API 路径都先经过**登录网关**；未登录的浏览器导航显示中文登录页，API 返回 401，`favicon.ico` 由网关直接响应。网关对 HTTP、SSE、WebSocket upgrade 和 API 统一执行会话认证与 Host 校验；写请求按浏览器 Origin/Fetch Metadata/Referer 判定同源，网关自己的退出操作另用 CSRF token。网关在每次兑换时现场收集 DSH 发布的本进程入口令牌，在本机**私下**交换上游认证 Cookie，不向浏览器转发令牌或上游 Cookie。原始 DSH Web 端口必须保持 loopback/防火墙隔离；插件启用时目标限定为本地 HTTP 监听器；浏览器仍可能直接访问同一主机的不同端口，Cookie 本身不受端口隔离。
 
 四种访问方式**互相独立**，各自启停、保存后即时生效，且**共用同一个端口号**——本机、局域网、Tailscale 是同一端口绑定到不同网卡地址，公网隧道不占本地端口：
 
@@ -41,7 +41,7 @@
 
 ## 版本兼容性
 
-当前 `v0.2.10` 面向 DeepSeek Harness `0.2.1-alpha.x` 运行时，只声明最低 peer 版本：
+当前 `v0.2.11` 面向 DeepSeek Harness `0.2.1-alpha.4` ~ `0.2.3-alpha.x` 运行时，只声明最低 peer 版本：
 
 - `@deepseek-ai/cordis`：`^4.0.5-alpha.2`
 - `@deepseek-ai/dsh-credentials`：`^0.2.1-alpha.4`
@@ -49,19 +49,21 @@
 
 安装前请确认目标 DSH profile 提供的 peer 版本不低于以上要求；不兼容的大版本不应通过忽略 peer 依赖警告强行安装。
 
+`0.2.2-rc.2` 起 DSH 要求 Web 入口登录，并把入口令牌从 Connection 移到 `webserver/entry-url` 事件：本插件优先在该事件上现场收集令牌，仅在旧宿主上回退到 `Connection.authenticatedUrl()`。
+
 ## 安装（Git tag）
 
-`v0.2.10` 尚未发布到 npm。可在目标机器使用 Git tag 安装：
+`v0.2.11` 尚未发布到 npm。可在目标机器使用 Git tag 安装：
 
 ```powershell
 # dsh 会将 bundle 安装到指定 profile；按你的实际 profile 名替换 web。
-dsh plugin --profile web add https://github.com/JackGuo0310/dsh-anywhere.git#v0.2.10
+dsh plugin --profile web add https://github.com/JackGuo0310/dsh-anywhere.git#v0.2.11
 ```
 
 也可先克隆该 tag 并从本地目录安装：
 
 ```powershell
-git clone --branch v0.2.10 --depth 1 https://github.com/JackGuo0310/dsh-anywhere.git
+git clone --branch v0.2.11 --depth 1 https://github.com/JackGuo0310/dsh-anywhere.git
 dsh plugin --profile web add .\dsh-anywhere
 ```
 
@@ -107,6 +109,7 @@ npm test
 - `v0.2.8` 修掉设置页版本徽标长期停在 `v0.2.6` 的问题：它此前是 `src/client-module.ts` 里手写的常量，bump 版本号不会自动跟随。改为构建时从 `package.json` 生成 `src/version.generated.ts`，与 `src/locale.generated.ts` 一并入库；`npm run check`、`npm run build` 与 52/52 测试通过。
 - `v0.2.9` 把 peer 依赖从精确钉死（`~4.0.5-alpha.1` / `0.2.1-alpha.1`）放宽为最低版本声明（`^4.0.5-alpha.2` / `^0.2.1-alpha.4`），使插件不再随每个 alpha 重新发版。配合 DSH `0.2.1-alpha.4` 验证 `npm run build` 与 52/52 测试通过。
 - `v0.2.10` 修复「随 DSH 启动隧道」只在插件启动时读取、保存时却不生效的问题：勾选后如果 DSH 已在运行，保存只写入 `cordis.patch.yml`，托管 `frpc` 不会启动，公网随即返回 `frps` 默认 404（服务端没有该域名的代理）。现在保存时若配置要求隧道自启，就在保存过程中直接拉起子进程；同时把隧道纳入与网关相同的宿主单例，配置保存引起的重新挂载改为复用同一个子进程，不再反复杀灭/重生 `frpc`。新增一条覆盖「保存即启动」与「重挂载复用同一 pid」的测试，53/53 通过。
+- `v0.2.11` 修复 DSH `0.2.3-alpha.2` 下所有入口返回 502 `DSH upstream authentication failed.`：宿主改为强制 Web 登录后，入口令牌从 `Connection.authenticatedUrl()` 迁到 `webserver/entry-url` 事件，旧调用抛 `TypeError` 并被网关的 catch 统一吞成 502。现在每次兑换时现场 emit 该事件取带 `token` 的入口 URL（不缓存，令牌每个宿主进程都会变），旧宿主才回退到 `Connection.authenticatedUrl()`，也不再强制注入 `connection`。新增一条「入口 URL 由宿主发布、每个会话各自兑换」的测试，54/54 通过。
 
 ## 已知限制
 
