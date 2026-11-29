@@ -6,6 +6,7 @@ export type WorkspaceGrant = WorkspaceGrantConfig;
 export declare class RemoteGateway {
     private config;
     private authenticatedUrl?;
+    private readonly log?;
     /** One server per bound address; a config change only touches the addresses that changed. */
     private readonly servers;
     private readonly sockets;
@@ -21,7 +22,7 @@ export declare class RemoteGateway {
     /** Live upgraded sockets per gateway user, so an access change can force a fresh baseline. */
     private readonly userSockets;
     private authEpoch;
-    constructor(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: (() => string) | undefined, users?: UserRecord[], grants?: WorkspaceGrant[]);
+    constructor(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: (() => string) | undefined, users?: UserRecord[], grants?: WorkspaceGrant[], log?: ((message: string) => void) | undefined);
     start(): Promise<void>;
     /**
      * Adopt a new configuration without dropping unrelated connections. Existing listeners and

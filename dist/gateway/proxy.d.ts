@@ -10,8 +10,14 @@ export interface ProxyOptions {
 }
 export declare function proxyHttp(req: IncomingMessage, res: ServerResponse, target: RemoteAccessConfig['target'], maxRequestBodyBytes: number, upstreamCookie?: string, options?: ProxyOptions): void;
 export interface WebSocketBridgeOptions {
-    /** Inspect one client frame; false closes the socket (ownership violation). */
-    onClientMessage?: (data: WebSocket.RawData) => boolean;
+    /**
+     * Inspect one client frame before it reaches the Host. `true` forwards it, a
+     * string sends that frame back to the client instead, and `false` drops it.
+     * A refused frame never tears down the transport: the Client multiplexes every
+     * stream over one socket, so closing it would make the whole page reconnect (and
+     * immediately resend the same frame) over and over.
+     */
+    onClientMessage?: (data: WebSocket.RawData) => boolean | string;
     /** Rewrite one Host frame; null drops it, undefined keeps it unchanged. */
     onUpstreamMessage?: (data: WebSocket.RawData) => WebSocket.RawData | string | null | undefined;
 }

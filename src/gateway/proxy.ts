@@ -166,8 +166,14 @@ export function proxyHttp(req: IncomingMessage, res: ServerResponse, target: Rem
 }
 
 export interface WebSocketBridgeOptions {
-  /** Inspect one client frame; false closes the socket (ownership violation). */
-  onClientMessage?: (data: WebSocket.RawData) => boolean
+  /**
+   * Inspect one client frame before it reaches the Host. `true` forwards it, a
+   * string sends that frame back to the client instead, and `false` drops it.
+   * A refused frame never tears down the transport: the Client multiplexes every
+   * stream over one socket, so closing it would make the whole page reconnect (and
+   * immediately resend the same frame) over and over.
+   */
+  onClientMessage?: (data: WebSocket.RawData) => boolean | string
   /** Rewrite one Host frame; null drops it, undefined keeps it unchanged. */
   onUpstreamMessage?: (data: WebSocket.RawData) => WebSocket.RawData | string | null | undefined
 }
@@ -192,7 +198,13 @@ export function bridgeWebSocket(socket: Duplex, head: Buffer, req: IncomingMessa
     connectTimeout.unref()
     client.on('message', (data, isBinary) => {
       if (options.onClientMessage) {
-        try { if (!options.onClientMessage(data as WebSocket.RawData)) { client.close(1008, 'Not authorized for this session.'); closeUpstream(); return } } catch { client.close(1008, 'Not authorized for this session.'); closeUpstream(); return }
+        let decision: boolean | string = true
+        try { decision = options.onClientMessage(data as WebSocket.RawData) } catch { decision = false }
+        if (decision === false) return
+        if (typeof decision === 'string') {
+          if (client.readyState === WebSocket.OPEN) client.send(decision)
+          return
+        }
       }
       const message = { data, binary: isBinary }
       if (upstream.readyState === WebSocket.OPEN) {

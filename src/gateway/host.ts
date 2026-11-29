@@ -39,7 +39,7 @@ function cancelPendingShutdown(): void {
 
 export function hostedGateway(): RemoteGateway | undefined { return hosted?.gateway }
 
-export async function reconcileGateway(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: () => string, users?: UserRecord[], grants?: WorkspaceGrant[]): Promise<RemoteGateway> {
+export async function reconcileGateway(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: () => string, users?: UserRecord[], grants?: WorkspaceGrant[], log?: (message: string) => void): Promise<RemoteGateway> {
   // A re-apply cancels any teardown the disposal that preceded it had scheduled.
   cancelPendingShutdown()
   if (hosted) {
@@ -47,7 +47,7 @@ export async function reconcileGateway(config: RemoteAccessConfig, passwordHash?
     await hosted.gateway.reconfigure(config, passwordHash, authenticatedUrl, users, grants)
     return hosted.gateway
   }
-  const gateway = new RemoteGateway(config, passwordHash, authenticatedUrl, users, grants)
+  const gateway = new RemoteGateway(config, passwordHash, authenticatedUrl, users, grants, log)
   await gateway.start()
   hosted = { gateway, reconciledAt: Date.now() }
   return gateway

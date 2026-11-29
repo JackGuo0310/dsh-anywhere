@@ -198,16 +198,18 @@ export function bridgeWebSocket(socket, head, req, target, upstreamCookie, optio
         connectTimeout.unref();
         client.on('message', (data, isBinary) => {
             if (options.onClientMessage) {
+                let decision = true;
                 try {
-                    if (!options.onClientMessage(data)) {
-                        client.close(1008, 'Not authorized for this session.');
-                        closeUpstream();
-                        return;
-                    }
+                    decision = options.onClientMessage(data);
                 }
                 catch {
-                    client.close(1008, 'Not authorized for this session.');
-                    closeUpstream();
+                    decision = false;
+                }
+                if (decision === false)
+                    return;
+                if (typeof decision === 'string') {
+                    if (client.readyState === WebSocket.OPEN)
+                        client.send(decision);
                     return;
                 }
             }

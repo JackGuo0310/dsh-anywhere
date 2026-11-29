@@ -117,7 +117,7 @@ export class RemoteGateway {
   private readonly userSockets = new Map<string, Set<import('node:stream').Duplex>>()
   private authEpoch = 0
 
-  constructor(private config: RemoteAccessConfig, passwordHash?: string, private authenticatedUrl?: () => string, users?: UserRecord[], grants: WorkspaceGrant[] = []) {
+  constructor(private config: RemoteAccessConfig, passwordHash?: string, private authenticatedUrl?: () => string, users?: UserRecord[], grants: WorkspaceGrant[] = [], private readonly log?: (message: string) => void) {
     this.auth = new AuthService({
       passwordHash: users && users.length > 0 ? undefined : passwordHash,
       users: users && users.length > 0 ? users : undefined,
@@ -555,12 +555,25 @@ export class RemoteGateway {
         onClientMessage: (data) => {
           const text = Buffer.isBuffer(data) ? data.toString('utf8') : Array.isArray(data) ? Buffer.concat(data).toString('utf8') : String(data)
           if (!text.trimStart().startsWith('{')) return true
+          let parsed: unknown
+          try { parsed = JSON.parse(text) } catch { return true }
+          let denied: string | undefined
+          for (const sessionId of extractSessionIdsFromJson(parsed)) {
+            if (authorizedAtOpen.has(sessionId)) continue
+            if (this.auth.isSessionVisible({ id: user.id, role: user.role }, sessionId)) continue
+            denied = sessionId
+            break
+          }
+          if (denied !== undefined) {
+            // One stale or unrelated session id must fail only the stream that asked for
+            // it. Closing the shared socket made the Client reconnect in a loop, which is
+            // exactly what a subuser saw on a second machine.
+            this.log?.(`remote-access: refused a message from ${user.username} referencing session ${denied}, which that user cannot see`)
+            const frame = parsed as Record<string, unknown>
+            if (typeof frame.streamId !== 'string') return false
+            return JSON.stringify({ type: 'error', streamId: frame.streamId, error: { code: 'session/forbidden', message: 'This session belongs to another user.' } })
+          }
           try {
-            const parsed: unknown = JSON.parse(text)
-            for (const sessionId of extractSessionIdsFromJson(parsed)) {
-              if (authorizedAtOpen.has(sessionId)) continue
-              if (!this.auth.isSessionVisible({ id: user.id, role: user.role }, sessionId)) return false
-            }
             if (muxFilter) { muxFilter.noteClientMessage(parsed); muxFilter.noteStreamEnd(parsed) }
           } catch { return true }
           return true

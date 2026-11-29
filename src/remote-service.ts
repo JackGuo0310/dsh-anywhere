@@ -117,7 +117,7 @@ export class RemoteAccessService extends TypertRemoteService {
       }
     }
     // The gateway outlives a configuration remount; only the addresses that changed rebind.
-    this.gateway = await reconcileGateway(this.config, passwordHash, authenticatedUrl, usersWithHashes.length > 0 ? usersWithHashes : undefined, this.config.workspaceGrants)
+    this.gateway = await reconcileGateway(this.config, passwordHash, authenticatedUrl, usersWithHashes.length > 0 ? usersWithHashes : undefined, this.config.workspaceGrants, (message) => this.ctx.logger?.warn?.(message))
     try {
       this.tunnel = await adoptTunnel(tunnelKey(this.config), () => this.createTunnel())
       if (this.tunnel && startsWithDsh(this.config)) await this.tunnel.start()

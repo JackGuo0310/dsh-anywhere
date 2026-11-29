@@ -14,7 +14,7 @@ export declare const hostTiming: {
     releaseGraceMs: number;
 };
 export declare function hostedGateway(): RemoteGateway | undefined;
-export declare function reconcileGateway(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: () => string, users?: UserRecord[], grants?: WorkspaceGrant[]): Promise<RemoteGateway>;
+export declare function reconcileGateway(config: RemoteAccessConfig, passwordHash?: string, authenticatedUrl?: () => string, users?: UserRecord[], grants?: WorkspaceGrant[], log?: (message: string) => void): Promise<RemoteGateway>;
 /** Stop the gateway now: used when the gateway is switched off or fails to persist state. */
 export declare function shutdownGateway(): Promise<void>;
 /**
