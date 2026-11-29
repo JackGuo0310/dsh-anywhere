@@ -33,7 +33,11 @@ input:focus-visible,button:focus-visible{outline:3px solid #567edd;outline-offse
 'use strict';
 const form=document.getElementById('login-form'),error=document.getElementById('error'),button=document.getElementById('submit');
 function destination(){const value=new URLSearchParams(location.search).get('next');if(!value||!value.startsWith('/')||value.startsWith('//')||value.includes('\\\\')||/[\\x00-\\x1f\\x7f]/.test(value)||value.startsWith('/_dsh_remote/'))return '/';return value}
-form.addEventListener('submit',async event=>{event.preventDefault();error.textContent='';button.disabled=true;try{const response=await fetch('/_dsh_remote/login',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({username:form.elements.username.value,password:form.elements.password.value})});if(!response.ok){error.textContent=response.status===429?'密码不正确或尝试过于频繁，请稍后再试。':'登录失败，请稍后重试。';return}location.replace(destination())}catch{error.textContent='网络连接失败，请检查网关是否正常运行。'}finally{button.disabled=false}});
+// Switching accounts must not inherit the previous account's cached workspace and
+// session references. The Clear-Site-Data header only works in a secure context, so
+// a plain HTTP LAN entry has to clear the same storage from script before the app loads.
+async function clearEntryState(){const wait=request=>new Promise(resolve=>{request.onsuccess=request.onerror=request.onblocked=()=>resolve()});try{localStorage.clear();sessionStorage.clear()}catch{}try{if(indexedDB.databases)for(const database of await indexedDB.databases())if(database.name)await wait(indexedDB.deleteDatabase(database.name))}catch{}try{if(window.caches)for(const key of await caches.keys())await caches.delete(key)}catch{}try{if(navigator.serviceWorker)for(const registration of await navigator.serviceWorker.getRegistrations())await registration.unregister()}catch{}}
+form.addEventListener('submit',async event=>{event.preventDefault();error.textContent='';button.disabled=true;try{const response=await fetch('/_dsh_remote/login',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({username:form.elements.username.value,password:form.elements.password.value})});if(!response.ok){error.textContent=response.status===429?'密码不正确或尝试过于频繁，请稍后再试。':'登录失败，请稍后重试。';return}await clearEntryState();location.replace(destination())}catch{error.textContent='网络连接失败，请检查网关是否正常运行。'}finally{button.disabled=false}});
 </script>
 </body>
 </html>`

@@ -27,6 +27,11 @@ const SECURITY_HEADERS: Record<string, string> = {
 // Browsers ignore Cross-Origin-Opener-Policy on an untrustworthy origin and log a
 // console warning for it, so send it only where it can actually take effect.
 const COOP_HEADER = 'cross-origin-opener-policy'
+/**
+ * Directives that make a browser drop this entry's client-side state when the
+ * account changes. Cookies stay: the login response's own Set-Cookie must survive.
+ */
+const CLEAR_SITE_DATA = '"storage", "cache"'
 
 const favicon = readFileSync(new URL('../../icon.svg', import.meta.url))
 const loginScript = loginPage.match(/<script>([\s\S]*?)<\/script>/)?.[1]
@@ -407,10 +412,13 @@ export class RemoteGateway {
       if (!originAllowed(req, this.allowedAuthorities, this.config.trustedProxyCidrs, this.config.publicBaseUrl)) return this.json(res, 403, { error: 'Origin check failed.' })
       try {
         const body = await this.readJson(req)
-        const login = await this.auth.login(String(body.username ?? ''), String(body.password ?? ''), req)
-        if (!login.ok) return this.json(res, 429, { error: 'Invalid credentials or too many attempts.', retryAfterSeconds: login.retryAfterSeconds })
-        this.auth.setSessionCookie(res, login.session!.id, entry)
-        return this.json(res, 200, { csrfToken: login.session!.csrfToken })
+      const login = await this.auth.login(String(body.username ?? ''), String(body.password ?? ''), req)
+      if (!login.ok) return this.json(res, 429, { error: 'Invalid credentials or too many attempts.', retryAfterSeconds: login.retryAfterSeconds })
+      this.auth.setSessionCookie(res, login.session!.id, entry)
+      // A new account must not inherit the previous account's cached workspace and
+      // session references; those stale ids are what a switched browser kept asking for.
+      res.setHeader('clear-site-data', CLEAR_SITE_DATA)
+      return this.json(res, 200, { csrfToken: login.session!.csrfToken })
       } catch (error) { return this.json(res, 400, { error: error instanceof Error ? error.message : 'Invalid request.' }) }
     }
     if (pathname === '/_dsh_remote/session' && req.method === 'GET') {
@@ -430,6 +438,8 @@ export class RemoteGateway {
         this.pendingUpstreamSessions.delete(session.id)
       }
       this.auth.logout(req, res, entry)
+      // Signing out is the other half of a switch: leave nothing behind for the next account.
+      res.setHeader('clear-site-data', CLEAR_SITE_DATA)
       res.writeHead(204)
       res.end()
       return
