@@ -20,6 +20,8 @@ export declare class AuthService {
     readonly sessionOwners: OwnershipStore;
     /** Workspaces follow sessions: a creator owns one until its sessions say otherwise. */
     readonly workspaceOwners: OwnershipStore;
+    /** Child session id -> the session it descends from (subagent run or fork). */
+    private readonly sessionParents;
     /**
      * Administrator assignments: workspaceId -> userId -> session ids shared with
      * that user. The workspace itself is visible even when no session is checked.
@@ -57,6 +59,18 @@ export declare class AuthService {
     deleteUser(userId: string): UserMeta;
     /** Whether this user may see the given DSH session. Admins see everything. */
     isSessionVisible(user: Pick<UserRecord, 'id' | 'role'>, sessionId: string): boolean;
+    /**
+     * Record that `child` descends from `parent` (a subagent run or a fork). DSH
+     * creates those sessions while a turn runs, so nobody registers them as the
+     * user's own; without this link a subuser's own subagent transcripts stay
+     * invisible and the Client keeps asking for them.
+     */
+    registerSessionParent(child: string, parent: string): void;
+    /**
+     * Whether `user` may see this session, following its lineage. A subagent or forked
+     * session belongs to whoever may see the session it descends from.
+     */
+    isSessionVisibleFor(user: Pick<UserRecord, 'id' | 'role'>, sessionId: string): boolean;
     ownerOf(sessionId: string): string | undefined;
     registerSessionOwner(sessionId: string, ownerUserId: string): void;
     transferOwnership(sessionId: string, toUserId: string): void;

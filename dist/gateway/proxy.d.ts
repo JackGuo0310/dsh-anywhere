@@ -20,6 +20,16 @@ export interface WebSocketBridgeOptions {
     onClientMessage?: (data: WebSocket.RawData) => boolean | string;
     /** Rewrite one Host frame; null drops it, undefined keeps it unchanged. */
     onUpstreamMessage?: (data: WebSocket.RawData) => WebSocket.RawData | string | null | undefined;
+    /**
+     * Report the first close this bridge sees, with the codes both hops used. A
+     * reconnecting tab can only be diagnosed from which side closed and why.
+     */
+    onClose?: (info: {
+        clientCode?: number;
+        clientReason?: string;
+        upstreamCode?: number;
+        upstreamReason?: string;
+    }) => void;
 }
 export declare function bridgeWebSocket(socket: Duplex, head: Buffer, req: IncomingMessage, target: RemoteAccessConfig['target'], upstreamCookie?: string, options?: WebSocketBridgeOptions): void;
 //# sourceMappingURL=proxy.d.ts.map

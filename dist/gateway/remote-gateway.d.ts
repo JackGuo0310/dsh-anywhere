@@ -91,6 +91,12 @@ export declare class RemoteGateway {
     private loginRedirect;
     private readJson;
     private handle;
+    /**
+     * Remember which session descends from which. DSH starts subagent and fork
+     * sessions while a turn runs, so the user who started the turn never appears as
+     * their owner; only the lineage says whose they are.
+     */
+    private harvestSessionParents;
     /** Read a request body with the same limit as the proxy, for inspection. */
     private readBody;
     private handleUpgrade;

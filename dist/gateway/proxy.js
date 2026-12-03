@@ -196,6 +196,16 @@ export function bridgeWebSocket(socket, head, req, target, upstreamCookie, optio
             }
         }, 15_000);
         connectTimeout.unref();
+        const reasonText = (reason) => typeof reason === 'string' ? reason : reason ? Buffer.from(reason).toString('utf8') : undefined;
+        let clientClose;
+        let upstreamClose;
+        let reported = false;
+        const reportClose = () => {
+            if (reported)
+                return;
+            reported = true;
+            options.onClose?.({ clientCode: clientClose?.code, clientReason: clientClose?.reason, upstreamCode: upstreamClose?.code, upstreamReason: upstreamClose?.reason });
+        };
         client.on('message', (data, isBinary) => {
             if (options.onClientMessage) {
                 let decision = true;
@@ -245,7 +255,7 @@ export function bridgeWebSocket(socket, head, req, target, upstreamCookie, optio
             pending.length = 0;
             pendingBytes = 0;
         });
-        client.on('close', closeUpstream);
+        client.on('close', (code, reason) => { clientClose = { code, reason: reasonText(reason) }; reportClose(); closeUpstream(); });
         client.on('error', closeUpstream);
         upstream.on('message', (data, isBinary) => {
             if (client.readyState !== WebSocket.OPEN)
@@ -270,8 +280,18 @@ export function bridgeWebSocket(socket, head, req, target, upstreamCookie, optio
             }
             client.send(outbound, { binary: typeof outbound === 'string' ? false : isBinary });
         });
-        upstream.on('close', () => { clearTimeout(connectTimeout); client.close(); });
-        upstream.on('error', () => { clearTimeout(connectTimeout); client.close(1011, 'Upstream unavailable'); });
+        upstream.on('close', (code, reason) => {
+            clearTimeout(connectTimeout);
+            upstreamClose = { code, reason: reasonText(reason) };
+            client.close();
+            reportClose();
+        });
+        upstream.on('error', () => {
+            clearTimeout(connectTimeout);
+            upstreamClose ??= { code: 1006, reason: 'upstream error' };
+            client.close(1011, 'Upstream unavailable');
+            reportClose();
+        });
     });
 }
 //# sourceMappingURL=proxy.js.map

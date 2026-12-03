@@ -299,7 +299,7 @@ export class RemoteGateway {
         for (const socket of sockets)
             socket.destroy();
     }
-    isSessionVisible(user, sessionId) { return this.auth.isSessionVisible(user, sessionId); }
+    isSessionVisible(user, sessionId) { return this.auth.isSessionVisibleFor(user, sessionId); }
     /** Revoke one user's gateway sessions (every entry) and drop their upstream cookies. */
     revokeUserSessions(userId) {
         const revoked = this.auth.revokeUserSessions(userId);
@@ -527,7 +527,7 @@ export class RemoteGateway {
                 return this.json(res, 403, { error: 'Forbidden.' });
             const requested = extractRequestSessionIds(url, parsedBody);
             for (const sessionId of requested) {
-                if (!this.auth.isSessionVisible(user, sessionId))
+                if (!this.auth.isSessionVisibleFor(user, sessionId))
                     return this.json(res, 403, { error: 'Forbidden.' });
             }
             const endpoint = `${pathname.replace(/^\/api\//, '').replace(/\./g, '/')}`;
@@ -558,7 +558,8 @@ export class RemoteGateway {
                     if (typeof workspaceId === 'string')
                         this.auth.forgetWorkspace(workspaceId);
                 }
-                return filterJsonForUser(value, (id) => this.auth.isSessionVisible({ id: user.id, role: user.role }, id), {
+                this.harvestSessionParents(value);
+                return filterJsonForUser(value, (id) => this.auth.isSessionVisibleFor({ id: user.id, role: user.role }, id), {
                     isWorkspaceVisible: (workspace) => this.auth.isWorkspaceVisible({ id: user.id, role: user.role }, workspace.workspaceId, workspace.sessionIds),
                 });
             };
@@ -571,6 +572,26 @@ export class RemoteGateway {
             if (!res.headersSent)
                 this.json(res, 502, { error: 'DSH upstream authentication failed.' });
         }
+    }
+    /**
+     * Remember which session descends from which. DSH starts subagent and fork
+     * sessions while a turn runs, so the user who started the turn never appears as
+     * their owner; only the lineage says whose they are.
+     */
+    harvestSessionParents(value, depth = 0) {
+        if (depth > 8 || value === null || typeof value !== 'object')
+            return;
+        if (Array.isArray(value)) {
+            for (const item of value)
+                this.harvestSessionParents(item, depth + 1);
+            return;
+        }
+        const row = value;
+        if (typeof row.sessionId === 'string' && typeof row.parentSessionId === 'string') {
+            this.auth.registerSessionParent(row.sessionId, row.parentSessionId);
+        }
+        for (const child of Object.values(row))
+            this.harvestSessionParents(child, depth + 1);
     }
     /** Read a request body with the same limit as the proxy, for inspection. */
     async readBody(req) {
@@ -593,6 +614,7 @@ export class RemoteGateway {
             return;
         }
         if (!hostAllowed(req, this.allowedAuthorities, this.config.trustedProxyCidrs) || !websocketOriginAllowed(req, this.allowedAuthorities, this.config.trustedProxyCidrs, this.config.publicBaseUrl) || !this.auth.requireSession(req)) {
+            this.log?.(`remote-access: refused an upgrade for ${url.pathname} because its host, origin or gateway session was not accepted`);
             socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
             socket.destroy();
             return;
@@ -602,7 +624,8 @@ export class RemoteGateway {
         // Ownership is decided at stream open time and fixed for that stream.
         const handshaken = extractSessionIdsFromUrl(url);
         for (const sessionId of handshaken) {
-            if (!this.auth.isSessionVisible(user, sessionId)) {
+            if (!this.auth.isSessionVisibleFor(user, sessionId)) {
+                this.log?.(`remote-access: refused an upgrade from ${user.username} for ${url.pathname} because it named session ${sessionId}, which that user cannot see`);
                 socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
                 socket.destroy();
                 return;
@@ -612,10 +635,12 @@ export class RemoteGateway {
             if (socket.destroyed)
                 return;
             if (!this.auth.sessions.find(session.id)) {
+                this.log?.(`remote-access: refused an upgrade for ${url.pathname} because the gateway session ended during the upstream exchange`);
                 socket.destroy();
                 return;
             }
             if (this.authenticatedUrl && !cookie) {
+                this.log?.(`remote-access: refused an upgrade for ${url.pathname} because the upstream authentication cookie could not be obtained`);
                 socket.destroy();
                 return;
             }
@@ -629,7 +654,7 @@ export class RemoteGateway {
                     this.userSockets.delete(user.id);
             });
             const muxFilter = user.role === 'admin' ? undefined : new MuxFilter({
-                isSessionVisible: (id) => this.auth.isSessionVisible({ id: user.id, role: user.role }, id),
+                isSessionVisible: (id) => this.auth.isSessionVisibleFor({ id: user.id, role: user.role }, id),
                 isWorkspaceVisible: (workspace) => this.auth.isWorkspaceVisible({ id: user.id, role: user.role }, workspace.workspaceId, workspace.sessionIds),
             });
             bridgeWebSocket(socket, head, req, this.config.target, cookie, {
@@ -648,7 +673,7 @@ export class RemoteGateway {
                     for (const sessionId of extractSessionIdsFromJson(parsed)) {
                         if (authorizedAtOpen.has(sessionId))
                             continue;
-                        if (this.auth.isSessionVisible({ id: user.id, role: user.role }, sessionId))
+                        if (this.auth.isSessionVisibleFor({ id: user.id, role: user.role }, sessionId))
                             continue;
                         denied = sessionId;
                         break;
@@ -680,6 +705,9 @@ export class RemoteGateway {
                         return undefined;
                     try {
                         const parsed = JSON.parse(text);
+                        // Session frames carry the parent of a subagent run; remember it before
+                        // filtering so the same frame is not refused for the user who started it.
+                        this.harvestSessionParents(parsed);
                         const filtered = muxFilter.filterServerMessage(parsed);
                         return filtered === null ? null : JSON.stringify(filtered);
                     }
@@ -687,6 +715,13 @@ export class RemoteGateway {
                         return undefined;
                     }
                 } : undefined,
+                // 1000/1005 are an ordinary page teardown; anything else explains a tab that
+                // keeps announcing "reconnecting" without a visible request error.
+                onClose: ({ clientCode, clientReason, upstreamCode, upstreamReason }) => {
+                    if (clientCode === 1000 || clientCode === 1005)
+                        return;
+                    this.log?.(`remote-access: multiplexed socket for ${user.username} closed on ${url.pathname} (client ${clientCode ?? 'none'} ${clientReason ?? ''}; upstream ${upstreamCode ?? 'none'} ${upstreamReason ?? ''})`.replace(/\s+;/g, ';').replace(/\s+\)/, ')'));
+                },
             });
         }).catch(() => {
             if (!socket.destroyed) {

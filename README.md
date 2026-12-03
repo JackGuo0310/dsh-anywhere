@@ -53,7 +53,7 @@
 
 ## 版本兼容性
 
-当前 `v0.3.5` 面向 DeepSeek Harness `0.2.1-alpha.4` ~ `0.2.3-alpha.x` 运行时，只声明最低 peer 版本：
+当前 `v0.3.6` 面向 DeepSeek Harness `0.2.1-alpha.4` ~ `0.2.3-alpha.x` 运行时，只声明最低 peer 版本：
 
 - `@deepseek-ai/cordis`：`^4.0.5-alpha.2`
 - `@deepseek-ai/dsh-credentials`：`^0.2.1-alpha.4`
@@ -65,17 +65,17 @@
 
 ## 安装（Git tag）
 
-`v0.3.5` 尚未发布到 npm。可在目标机器使用 Git tag 安装：
+`v0.3.6` 尚未发布到 npm。可在目标机器使用 Git tag 安装：
 
 ```powershell
 # dsh 会将 bundle 安装到指定 profile；按你的实际 profile 名替换 web。
-dsh plugin --profile web add https://github.com/JackGuo0310/dsh-anywhere.git#v0.3.5
+dsh plugin --profile web add https://github.com/JackGuo0310/dsh-anywhere.git#v0.3.6
 ```
 
 也可先克隆该 tag 并从本地目录安装：
 
 ```powershell
-git clone --branch v0.3.5 --depth 1 https://github.com/JackGuo0310/dsh-anywhere.git
+git clone --branch v0.3.6 --depth 1 https://github.com/JackGuo0310/dsh-anywhere.git
 dsh plugin --profile web add .\dsh-anywhere
 ```
 
@@ -121,13 +121,14 @@ npm test
 - `v0.2.8` 修掉设置页版本徽标长期停在 `v0.2.6` 的问题：它此前是 `src/client-module.ts` 里手写的常量，bump 版本号不会自动跟随。改为构建时从 `package.json` 生成 `src/version.generated.ts`，与 `src/locale.generated.ts` 一并入库；`npm run check`、`npm run build` 与 52/52 测试通过。
 - `v0.2.9` 把 peer 依赖从精确钉死（`~4.0.5-alpha.1` / `0.2.1-alpha.1`）放宽为最低版本声明（`^4.0.5-alpha.2` / `^0.2.1-alpha.4`），使插件不再随每个 alpha 重新发版。配合 DSH `0.2.1-alpha.4` 验证 `npm run build` 与 52/52 测试通过。
 - `v0.2.10` 修复「随 DSH 启动隧道」只在插件启动时读取、保存时却不生效的问题：勾选后如果 DSH 已在运行，保存只写入 `cordis.patch.yml`，托管 `frpc` 不会启动，公网随即返回 `frps` 默认 404（服务端没有该域名的代理）。现在保存时若配置要求隧道自启，就在保存过程中直接拉起子进程；同时把隧道纳入与网关相同的宿主单例，配置保存引起的重新挂载改为复用同一个子进程，不再反复杀灭/重生 `frpc`。新增一条覆盖「保存即启动」与「重挂载复用同一 pid」的测试，53/53 通过。
-- `v0.2.11` 修复 DSH `0.2.2-rc.2` 起 Web 登录强制后所有入口返回 502 `DSH upstream authentication failed.`：入口令牌从 `Connection.authenticatedUrl()` 迁到 `webserver/entry-url` 事件。现在每次兑换时现场 emit 该事件取带 `token` 的入口 URL（不缓存），旧宿主才回退到 `Connection.authenticatedUrl()`；`v0.3.5` 已合入该修复。
+- `v0.2.11` 修复 DSH `0.2.2-rc.2` 起 Web 登录强制后所有入口返回 502 `DSH upstream authentication failed.`：入口令牌从 `Connection.authenticatedUrl()` 迁到 `webserver/entry-url` 事件。现在每次兑换时现场 emit 该事件取带 `token` 的入口 URL（不缓存），旧宿主才回退到 `Connection.authenticatedUrl()`；`v0.3.6` 已合入该修复。
 - 0.3.1 补上多用户版本的日常使用缺口：设置页新增「账户」区与「退出登录」（走网关 CSRF 登出并回到登录页）；子用户设置页只显示账户区，`dshRemoteAccess` 管理 RPC 在网关层对子用户 403；工作区/项目按「自己创建或含自己会话」可见，并随 Remote mux 的 `workspace/follow` 与 `session/control` 流逐帧过滤，修掉「左侧项目还在、会话却空了」的残留；新建项目自动登记归属，按路径复用的共享项目保持原主并让新增者可见；修复子用户 JSON 响应被 gzip 压缩时网关错误转发损坏字节导致的 `Failed to fetch`（现在先解压 gzip/deflate/brotli 再过滤，未知编码一律 502 拒绝）；项目改为由管理员「项目分配」给用户（会话随项目一起分配、默认全选可取消），未分配的项目用户无法打开并提示联系管理员。`npm run check`、`npm run build` 与 65/65 测试通过。
 - 0.3.0 把网关从单一管理员密码升级为多用户：配置版本 `CONFIG_VERSION 1→2`，新增 `users[]`（元数据进配置、每个口令的 scrypt 哈希经各自 credential 保存）；旧单管理员密码在升级时平移为本地 `admin` 用户（幂等、无损，`v0.1.x→listeners/tunnelEnabled` 分支保留）；网关会话绑定 `userId`，代理层按 JSON body/path 提取 `sessionId` 做一次归属判定（管理员全过、未知会话先归管理员），列表/工作区响应按归属过滤，禁用/删用户级联撤销会话、删用户把会话转给管理员；一次登录覆盖页面/API/SSE/WS。面向 `@deepseek-ai/cordis ^4.0.5-alpha.2` / `dsh-credentials ^0.2.1-alpha.4` / `dsh-typert-protocol ^0.2.1-alpha.4`，旧单管理员配置自动迁移为本地 `admin` 用户（老口令仍可登录）。`npm run check`、`npm run build` 与 62/62 测试通过；真实多入口/FRP 验收仍需按上文步骤在 `web` profile 复测。
 - `v0.3.2` 修复「项目分配」永远为空：DSH 没有 `workspace/list` 这个 Remote 端点（只有 `workspace/follow` 流），设置页原先调用它，失败后被 catch 吞成空列表，于是只显示「DSH 中暂无项目」。现在改由 Host 的 `listWorkspaces` 直接读 `workspaceRegistry.list()`（同一命名空间，子用户仍被网关 403）。70/70 测试通过。
 - `v0.3.3` 修掉子用户侧边栏「所有会话都掉进未分组」：网关把 Host 的 `workspace/follow` 首帧 `baseline` 改写成了 `replace`，而 DSH 客户端的 snapshot 流要求第一帧必须是 `baseline`，否则按协议错误丢弃整条工作区流，于是项目分组全丢。现在首帧保持 `baseline`，后续改动仍发完整的 `replace`。「项目分配」同时改了两处：分配对象只列子用户（管理员本就硬通全部项目），会话列表每页 10 条分页、并显示由 Host `sessionQuery.readTitle` 读取的会话标题（读不到就退回会话 ID）。70/70 测试通过。
 - `v0.3.4` 修掉子用户「一直重新连接/连接成功」的抖动：网关在共享的 `/api/remote.mux` 上只要收到一条提到无权会话的消息，就会 `close(1008)` 整条连接，客户端随即重连并原样重发，形成死循环（管理员不做归属校验所以不会触发）。现在只丢弃该消息或对该 stream 回一条 `session/forbidden` 错误帧，连接保持；同时把被拒的用户与 session id 写进 Host 日志（`remote-access:` 前缀，输出在运行 dsh 的终端）。70/70 测试通过。
 - `v0.3.5` 支持在同一浏览器里切换账号：登录页成功后会先清掉该入口 origin 的 localStorage、sessionStorage、IndexedDB、Cache Storage 和 Service Worker，再进入应用；同时给登录/登出响应加 `Clear-Site-Data: "storage", "cache"`（该头只在安全上下文生效，所以 HTTP 局域网入口靠页面脚本完成同样的清理）。这样 admin 与子用户之间来回切换不会再残留上一个身份的工作区/会话引用，也就不会出现只对旧浏览器 profile 复现的重连抖动。70/70 测试通过。
+- `v0.3.6` 修掉子用户「用一会儿就重新连接」的另一个成因：DSH 在一轮对话里创建的子代理/分叉会话没有「所属用户」，网关按旧规则判定为管理员所有，子用户自己的子代理记录因此被判无权、界面反复请求并被拒。现在网关从会话列表与 mux 帧里记录 `parentSessionId`，可见性沿血缘往上找（最多 8 层），子用户能看到自己会话派生的子会话；工作区可见性同规则。另外给 `/api/remote.mux` 增加了关闭原因日志（两侧 close code）与升级拒绝日志，都带 `remote-access:` 前缀输出到运行 dsh 的终端。70/70 测试通过。
 
 ## 已知限制
 

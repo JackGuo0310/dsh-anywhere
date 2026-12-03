@@ -19,6 +19,8 @@ export class AuthService {
     sessionOwners = new SessionOwnerStore(() => this.adminUser()?.id ?? ADMIN_USER_ID);
     /** Workspaces follow sessions: a creator owns one until its sessions say otherwise. */
     workspaceOwners = new OwnershipStore(() => this.adminUser()?.id ?? ADMIN_USER_ID);
+    /** Child session id -> the session it descends from (subagent run or fork). */
+    sessionParents = new Map();
     /**
      * Administrator assignments: workspaceId -> userId -> session ids shared with
      * that user. The workspace itself is visible even when no session is checked.
@@ -196,6 +198,33 @@ export class AuthService {
             return true;
         return this.hasSessionGrant(user.id, sessionId);
     }
+    /**
+     * Record that `child` descends from `parent` (a subagent run or a fork). DSH
+     * creates those sessions while a turn runs, so nobody registers them as the
+     * user's own; without this link a subuser's own subagent transcripts stay
+     * invisible and the Client keeps asking for them.
+     */
+    registerSessionParent(child, parent) {
+        if (!child || !parent || child === parent)
+            return;
+        this.sessionParents.set(child, parent);
+    }
+    /**
+     * Whether `user` may see this session, following its lineage. A subagent or forked
+     * session belongs to whoever may see the session it descends from.
+     */
+    isSessionVisibleFor(user, sessionId) {
+        let current = sessionId;
+        for (let depth = 0; depth < 8; depth++) {
+            if (this.isSessionVisible(user, current))
+                return true;
+            const parent = this.sessionParents.get(current);
+            if (parent === undefined)
+                return false;
+            current = parent;
+        }
+        return false;
+    }
     ownerOf(sessionId) { return this.sessionOwners.get(sessionId); }
     registerSessionOwner(sessionId, ownerUserId) {
         if (!this.users.has(ownerUserId))
@@ -217,7 +246,7 @@ export class AuthService {
             return true;
         if (this.workspaceGrants.get(workspaceId)?.has(user.id))
             return true;
-        return sessionIds.some((sessionId) => this.isSessionVisible(user, sessionId));
+        return sessionIds.some((sessionId) => this.isSessionVisibleFor(user, sessionId));
     }
     /** Whether an administrator shared this session with the user through a project. */
     hasSessionGrant(userId, sessionId) {

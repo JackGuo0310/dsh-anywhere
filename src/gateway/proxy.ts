@@ -176,6 +176,11 @@ export interface WebSocketBridgeOptions {
   onClientMessage?: (data: WebSocket.RawData) => boolean | string
   /** Rewrite one Host frame; null drops it, undefined keeps it unchanged. */
   onUpstreamMessage?: (data: WebSocket.RawData) => WebSocket.RawData | string | null | undefined
+  /**
+   * Report the first close this bridge sees, with the codes both hops used. A
+   * reconnecting tab can only be diagnosed from which side closed and why.
+   */
+  onClose?: (info: { clientCode?: number, clientReason?: string, upstreamCode?: number, upstreamReason?: string }) => void
 }
 
 export function bridgeWebSocket(socket: Duplex, head: Buffer, req: IncomingMessage, target: RemoteAccessConfig['target'], upstreamCookie?: string, options: WebSocketBridgeOptions = {}): void {
@@ -196,6 +201,15 @@ export function bridgeWebSocket(socket: Duplex, head: Buffer, req: IncomingMessa
       }
     }, 15_000)
     connectTimeout.unref()
+    const reasonText = (reason: Buffer | string | undefined) => typeof reason === 'string' ? reason : reason ? Buffer.from(reason).toString('utf8') : undefined
+    let clientClose: { code: number, reason?: string } | undefined
+    let upstreamClose: { code: number, reason?: string } | undefined
+    let reported = false
+    const reportClose = () => {
+      if (reported) return
+      reported = true
+      options.onClose?.({ clientCode: clientClose?.code, clientReason: clientClose?.reason, upstreamCode: upstreamClose?.code, upstreamReason: upstreamClose?.reason })
+    }
     client.on('message', (data, isBinary) => {
       if (options.onClientMessage) {
         let decision: boolean | string = true
@@ -230,7 +244,7 @@ export function bridgeWebSocket(socket: Duplex, head: Buffer, req: IncomingMessa
       pending.length = 0
       pendingBytes = 0
     })
-    client.on('close', closeUpstream)
+    client.on('close', (code, reason) => { clientClose = { code, reason: reasonText(reason) }; reportClose(); closeUpstream() })
     client.on('error', closeUpstream)
     upstream.on('message', (data, isBinary) => {
       if (client.readyState !== WebSocket.OPEN) return
@@ -245,7 +259,17 @@ export function bridgeWebSocket(socket: Duplex, head: Buffer, req: IncomingMessa
       }
       client.send(outbound as WebSocket.RawData, { binary: typeof outbound === 'string' ? false : isBinary })
     })
-    upstream.on('close', () => { clearTimeout(connectTimeout); client.close() })
-    upstream.on('error', () => { clearTimeout(connectTimeout); client.close(1011, 'Upstream unavailable') })
+    upstream.on('close', (code, reason) => {
+      clearTimeout(connectTimeout)
+      upstreamClose = { code, reason: reasonText(reason) }
+      client.close()
+      reportClose()
+    })
+    upstream.on('error', () => {
+      clearTimeout(connectTimeout)
+      upstreamClose ??= { code: 1006, reason: 'upstream error' }
+      client.close(1011, 'Upstream unavailable')
+      reportClose()
+    })
   })
 }
