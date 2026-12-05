@@ -42,6 +42,8 @@ export declare function filterWorkspaceView<T extends WorkspaceLike>(view: T, is
 export interface MuxFilterOptions {
     isSessionVisible: (sessionId: string) => boolean;
     isWorkspaceVisible: (workspace: WorkspaceLike) => boolean;
+    /** Report a project's current members, so whole-project shares can cover them. */
+    onWorkspaceSessions?: (workspaceId: string, sessionIds: readonly string[]) => void;
 }
 /**
  * Rewrites Host-to-browser Remote mux frames so a subuser never receives a

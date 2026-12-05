@@ -39,6 +39,13 @@ export class AuthService {
    * that user. The workspace itself is visible even when no session is checked.
    */
   private readonly workspaceGrants = new Map<string, Map<string, Set<string>>>()
+  /**
+   * Projects shared as a whole: workspaceId -> userIds. Those users see every
+   * session of the project, including ones created after the assignment.
+   */
+  private readonly wholeProjectGrants = new Map<string, Set<string>>()
+  /** Which project a session belongs to, learned from workspace views. */
+  private readonly sessionWorkspaces = new Map<string, string>()
   readonly sessions = new SessionStore()
   private readonly ipLimiter = new SlidingWindowRateLimiter()
   private readonly accountLimiter = new SlidingWindowRateLimiter()
@@ -190,6 +197,10 @@ export class AuthService {
       users.delete(userId)
       if (users.size === 0) this.workspaceGrants.delete(workspaceId)
     }
+    for (const [workspaceId, users] of this.wholeProjectGrants) {
+      users.delete(userId)
+      if (users.size === 0) this.wholeProjectGrants.delete(workspaceId)
+    }
     this.sessions.revokeByUser(userId)
     this.byUsername.delete(user.username.toLowerCase())
     this.users.delete(userId)
@@ -222,11 +233,23 @@ export class AuthService {
     let current = sessionId
     for (let depth = 0; depth < 8; depth++) {
       if (this.isSessionVisible(user, current)) return true
+      const workspaceId = this.sessionWorkspaces.get(current)
+      if (workspaceId !== undefined && this.hasWholeProjectGrant(user.id, workspaceId)) return true
       const parent = this.sessionParents.get(current)
       if (parent === undefined) return false
       current = parent
     }
     return false
+  }
+
+  /** Record which project a session belongs to, so a whole-project share can cover it. */
+  registerSessionWorkspace(sessionId: string, workspaceId: string): void {
+    if (!sessionId || !workspaceId) return
+    this.sessionWorkspaces.set(sessionId, workspaceId)
+  }
+
+  hasWholeProjectGrant(userId: string, workspaceId: string): boolean {
+    return this.wholeProjectGrants.get(workspaceId)?.has(userId) === true
   }
 
   ownerOf(sessionId: string): string | undefined { return this.sessionOwners.get(sessionId) }
@@ -250,6 +273,7 @@ export class AuthService {
     if (user.role === 'admin') return true
     if (this.workspaceOwners.explicit(workspaceId) === user.id) return true
     if (this.workspaceGrants.get(workspaceId)?.has(user.id)) return true
+    if (this.hasWholeProjectGrant(user.id, workspaceId)) return true
     return sessionIds.some((sessionId) => this.isSessionVisibleFor(user, sessionId))
   }
 
@@ -267,41 +291,61 @@ export class AuthService {
    * users. Re-assigning replaces the previous session subset for those users;
    * users not named in this call keep their existing assignment.
    */
-  assignWorkspace(workspaceId: string, userIds: readonly string[], sessionIds: readonly string[]): void {
+  assignWorkspace(workspaceId: string, userIds: readonly string[], sessionIds: readonly string[], wholeProject = false): void {
     if (!workspaceId) throw new Error('A workspace id is required.')
     const users = userIds.filter((userId, index) => userIds.indexOf(userId) === index)
     if (users.length === 0) throw new Error('Select at least one user.')
     for (const userId of users) if (!this.users.has(userId)) throw new Error(`User not found: ${userId}`)
-    const sessions = sessionIds.filter((sessionId, index) => sessionIds.indexOf(sessionId) === index)
+    const sessions = wholeProject ? [] : sessionIds.filter((sessionId, index) => sessionIds.indexOf(sessionId) === index)
     const existing = this.workspaceGrants.get(workspaceId) ?? new Map<string, Set<string>>()
     for (const userId of users) existing.set(userId, new Set(sessions))
     this.workspaceGrants.set(workspaceId, existing)
+    const whole = this.wholeProjectGrants.get(workspaceId) ?? new Set<string>()
+    for (const userId of users) {
+      if (wholeProject) whole.add(userId)
+      else whole.delete(userId)
+    }
+    if (whole.size > 0) this.wholeProjectGrants.set(workspaceId, whole)
+    else this.wholeProjectGrants.delete(workspaceId)
   }
 
   revokeWorkspace(workspaceId: string, userId?: string): void {
-    if (!userId) { this.workspaceGrants.delete(workspaceId); return }
+    if (!userId) {
+      this.workspaceGrants.delete(workspaceId)
+      this.wholeProjectGrants.delete(workspaceId)
+      return
+    }
+    const whole = this.wholeProjectGrants.get(workspaceId)
+    whole?.delete(userId)
+    if (whole?.size === 0) this.wholeProjectGrants.delete(workspaceId)
     const users = this.workspaceGrants.get(workspaceId)
     if (!users) return
     users.delete(userId)
     if (users.size === 0) this.workspaceGrants.delete(workspaceId)
   }
 
-  listWorkspaceGrants(): Array<{ workspaceId: string, userId: string, sessionIds: string[] }> {
-    const out: Array<{ workspaceId: string, userId: string, sessionIds: string[] }> = []
+  listWorkspaceGrants(): Array<{ workspaceId: string, userId: string, sessionIds: string[], wholeProject: boolean }> {
+    const out: Array<{ workspaceId: string, userId: string, sessionIds: string[], wholeProject: boolean }> = []
     for (const [workspaceId, users] of this.workspaceGrants) {
-      for (const [userId, sessions] of users) out.push({ workspaceId, userId, sessionIds: [...sessions] })
+      for (const [userId, sessions] of users) out.push({ workspaceId, userId, sessionIds: [...sessions], wholeProject: this.hasWholeProjectGrant(userId, workspaceId) })
     }
     return out
   }
 
   /** Replace the persisted assignment set (used when a remount reconciles config). */
-  syncWorkspaceGrants(grants: readonly { workspaceId: string, userId: string, sessionIds: readonly string[] }[]): void {
+  syncWorkspaceGrants(grants: readonly { workspaceId: string, userId: string, sessionIds: readonly string[], wholeProject?: boolean }[]): void {
     this.workspaceGrants.clear()
+    this.wholeProjectGrants.clear()
     for (const grant of grants) {
       if (!this.users.has(grant.userId)) continue
       const users = this.workspaceGrants.get(grant.workspaceId) ?? new Map<string, Set<string>>()
-      users.set(grant.userId, new Set(grant.sessionIds))
+      users.set(grant.userId, new Set(grant.wholeProject ? [] : grant.sessionIds))
       this.workspaceGrants.set(grant.workspaceId, users)
+      if (grant.wholeProject) {
+        const whole = this.wholeProjectGrants.get(grant.workspaceId) ?? new Set<string>()
+        whole.add(grant.userId)
+        this.wholeProjectGrants.set(grant.workspaceId, whole)
+      }
     }
   }
 

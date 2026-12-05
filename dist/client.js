@@ -112,6 +112,9 @@
       "project": "Project",
       "sessionsToShare": "Sessions to share",
       "assignTo": "Assign to",
+      "assignWholeProject": "Assign the whole project",
+      "assignWholeProjectHint": "Includes sessions created in this project later; uncheck it to share only the sessions you pick below.",
+      "wholeProjectOnly": "Whole project",
       "assignWorkspace": "Assign project",
       "workspaceAssigned": "Project assigned.",
       "workspaceRevoked": "Assignment revoked.",
@@ -273,6 +276,9 @@
       "project": "\u9879\u76EE",
       "sessionsToShare": "\u5171\u4EAB\u7684\u4F1A\u8BDD",
       "assignTo": "\u5206\u914D\u7ED9",
+      "assignWholeProject": "\u5206\u914D\u6574\u4E2A\u9879\u76EE",
+      "assignWholeProjectHint": "\u542B\u9879\u76EE\u91CC\u4EE5\u540E\u65B0\u5EFA\u7684\u4F1A\u8BDD\uFF1B\u4E0D\u52FE\u9009\u5219\u53EA\u5206\u4EAB\u4E0B\u9762\u52FE\u9009\u7684\u5F53\u524D\u4F1A\u8BDD\u3002",
+      "wholeProjectOnly": "\u6574\u4E2A\u9879\u76EE",
       "assignWorkspace": "\u5206\u914D\u9879\u76EE",
       "workspaceAssigned": "\u9879\u76EE\u5DF2\u5206\u914D\u3002",
       "workspaceRevoked": "\u5DF2\u53D6\u6D88\u5206\u914D\u3002",
@@ -328,7 +334,7 @@
   };
 
   // src/version.generated.ts
-  var pluginVersion = "0.3.6";
+  var pluginVersion = "0.3.7";
 
   // src/client-module.ts
   var sectionId = "dsh-remote-access";
@@ -827,6 +833,7 @@ select.dra-input{appearance:auto}
     const [selectedSessions, setSelectedSessions] = React.useState({});
     const [sessionPage, setSessionPage] = React.useState(0);
     const [sessionTitles, setSessionTitles] = React.useState({});
+    const [wholeProject, setWholeProject] = React.useState(true);
     const load = React.useCallback(async () => {
       try {
         const u = objectOf(await call("listUsers"));
@@ -934,7 +941,7 @@ select.dra-input{appearance:auto}
     const pageSessions = current ? current.sessionIds.slice(sessionPage * sessionPageSize, sessionPage * sessionPageSize + sessionPageSize) : [];
     const pageCount = current ? Math.max(1, Math.ceil(current.sessionIds.length / sessionPageSize)) : 1;
     React.useEffect(() => {
-      if (pageSessions.length === 0) return;
+      if (wholeProject || pageSessions.length === 0) return;
       let live = true;
       void (async () => {
         try {
@@ -952,7 +959,7 @@ select.dra-input{appearance:auto}
       return () => {
         live = false;
       };
-    }, [call, current, sessionPage]);
+    }, [call, current, sessionPage, wholeProject]);
     const chooseWorkspace = (workspaceId) => {
       setSelectedWorkspace(workspaceId);
       setSessionPage(0);
@@ -970,7 +977,7 @@ select.dra-input{appearance:auto}
           "div",
           { className: "dra-rowText" },
           h("span", { className: "dra-title" }, workspace?.title ?? grant.workspaceId),
-          h("p", { className: "dra-desc" }, `${t("assignTo")} ${users.find((user) => user.id === grant.userId)?.username ?? grant.userId} \xB7 ${grant.sessionIds.length ? t("sessionsSharedCount").replace("{count}", String(grant.sessionIds.length)) : t("projectOnly")}`)
+          h("p", { className: "dra-desc" }, `${t("assignTo")} ${users.find((user) => user.id === grant.userId)?.username ?? grant.userId} \xB7 ${grant.wholeProject ? t("wholeProjectOnly") : grant.sessionIds.length ? t("sessionsSharedCount").replace("{count}", String(grant.sessionIds.length)) : t("projectOnly")}`)
         ),
         h(
           "div",
@@ -1007,9 +1014,12 @@ select.dra-input{appearance:auto}
       current ? h("div", { className: "dra-row", key: "grant-users-title" }, h("div", { className: "dra-rowText" }, h("span", { className: "dra-title" }, t("assignTo")))) : null,
       ...current ? assignableUsers.map((user) => checkboxRow(`grant-user-${user.id}`, user.username, selectedUsers[user.id] === true, () => setSelectedUsers((previous) => ({ ...previous, [user.id]: !previous[user.id] })))) : [],
       current && assignableUsers.length === 0 ? h("p", { className: "dra-empty", key: "no-assignable" }, t("adminAlwaysVisible")) : null,
-      current && current.sessionIds.length ? h("div", { className: "dra-row", key: "grant-sessions-title" }, h("div", { className: "dra-rowText" }, h("span", { className: "dra-title" }, t("sessionsToShare")))) : null,
-      ...pageSessions.map((sessionId) => checkboxRow(`grant-session-${sessionId}`, sessionTitles[sessionId] ?? sessionId, selectedSessions[sessionId] !== false, () => setSelectedSessions((previous) => ({ ...previous, [sessionId]: previous[sessionId] === false })))),
-      current && pageCount > 1 ? h(
+      // Whole project by default: it covers sessions created later too. Uncheck it to
+      // pick the current sessions one by one (all checked, exceptions unchecked).
+      current ? checkboxRow("grant-whole-project", t("assignWholeProject"), wholeProject, () => setWholeProject((value) => !value), t("assignWholeProjectHint")) : null,
+      current && !wholeProject && current.sessionIds.length ? h("div", { className: "dra-row", key: "grant-sessions-title" }, h("div", { className: "dra-rowText" }, h("span", { className: "dra-title" }, t("sessionsToShare")))) : null,
+      ...wholeProject ? [] : pageSessions.map((sessionId) => checkboxRow(`grant-session-${sessionId}`, sessionTitles[sessionId] ?? sessionId, selectedSessions[sessionId] !== false, () => setSelectedSessions((previous) => ({ ...previous, [sessionId]: previous[sessionId] === false })))),
+      current && !wholeProject && pageCount > 1 ? h(
         "div",
         { className: "dra-actions", key: "grant-session-pager" },
         button("pagePrev", () => setSessionPage((page) => Math.max(0, page - 1)), { small: true, outline: true, disabled: !!busy || sessionPage === 0, key: "page-prev" }),
@@ -1021,8 +1031,8 @@ select.dra-input{appearance:auto}
         { className: "dra-actions", key: "assign" },
         button("assignWorkspace", () => {
           const userIds = assignableUsers.filter((user) => selectedUsers[user.id] === true).map((user) => user.id);
-          const sessionIds = current.sessionIds.filter((sessionId) => selectedSessions[sessionId] !== false);
-          void run("assignWorkspace", { request: { workspaceId: current.workspaceId, userIds, sessionIds } }, "workspaceAssigned");
+          const sessionIds = wholeProject ? [] : current.sessionIds.filter((sessionId) => selectedSessions[sessionId] !== false);
+          void run("assignWorkspace", { request: { workspaceId: current.workspaceId, userIds, sessionIds, wholeProject } }, "workspaceAssigned");
         }, { primary: true, disabled: !!busy || assignableUsers.every((user) => selectedUsers[user.id] !== true) })
       ) : null,
       ...grants.length ? grants.map(grantRow) : [h("p", { className: "dra-empty", key: "no-grants" }, t("noGrants"))]

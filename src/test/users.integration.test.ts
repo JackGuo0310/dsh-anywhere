@@ -561,8 +561,12 @@ test('host RPC: user CRUD and ownership transfer never expose hashes', async () 
     const beforeAssign = await service.listWorkspaceGrants() as { grants: unknown[] }
     assert.deepEqual(beforeAssign.grants, [])
     await service.assignWorkspace({ workspaceId: 'ws-1', userIds: [aliceId], sessionIds: ['s-1', 's-2'] })
-    const assigned = await service.listWorkspaceGrants() as { grants: Array<{ workspaceId: string, userId: string, sessionIds: string[] }> }
-    assert.deepEqual(assigned.grants, [{ workspaceId: 'ws-1', userId: aliceId, sessionIds: ['s-1', 's-2'] }])
+      const assigned = await service.listWorkspaceGrants() as { grants: Array<{ workspaceId: string, userId: string, sessionIds: string[] }> }
+      assert.deepEqual(assigned.grants, [{ workspaceId: 'ws-1', userId: aliceId, sessionIds: ['s-1', 's-2'], wholeProject: false }])
+      // A whole-project share keeps the project open to every session, including later ones.
+      await service.assignWorkspace({ workspaceId: 'ws-1', userIds: [aliceId], sessionIds: [], wholeProject: true })
+      const whole = await service.listWorkspaceGrants() as { grants: Array<{ workspaceId: string, userId: string, sessionIds: string[], wholeProject: boolean }> }
+      assert.deepEqual(whole.grants, [{ workspaceId: 'ws-1', userId: aliceId, sessionIds: [], wholeProject: true }])
     await service.revokeWorkspace({ workspaceId: 'ws-1', userId: aliceId })
     assert.deepEqual((await service.listWorkspaceGrants() as { grants: unknown[] }).grants, [])
     await service.deleteUser({ userId: aliceId })

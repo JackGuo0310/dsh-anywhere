@@ -26,6 +26,13 @@ export class AuthService {
      * that user. The workspace itself is visible even when no session is checked.
      */
     workspaceGrants = new Map();
+    /**
+     * Projects shared as a whole: workspaceId -> userIds. Those users see every
+     * session of the project, including ones created after the assignment.
+     */
+    wholeProjectGrants = new Map();
+    /** Which project a session belongs to, learned from workspace views. */
+    sessionWorkspaces = new Map();
     sessions = new SessionStore();
     ipLimiter = new SlidingWindowRateLimiter();
     accountLimiter = new SlidingWindowRateLimiter();
@@ -185,6 +192,11 @@ export class AuthService {
             if (users.size === 0)
                 this.workspaceGrants.delete(workspaceId);
         }
+        for (const [workspaceId, users] of this.wholeProjectGrants) {
+            users.delete(userId);
+            if (users.size === 0)
+                this.wholeProjectGrants.delete(workspaceId);
+        }
         this.sessions.revokeByUser(userId);
         this.byUsername.delete(user.username.toLowerCase());
         this.users.delete(userId);
@@ -218,12 +230,24 @@ export class AuthService {
         for (let depth = 0; depth < 8; depth++) {
             if (this.isSessionVisible(user, current))
                 return true;
+            const workspaceId = this.sessionWorkspaces.get(current);
+            if (workspaceId !== undefined && this.hasWholeProjectGrant(user.id, workspaceId))
+                return true;
             const parent = this.sessionParents.get(current);
             if (parent === undefined)
                 return false;
             current = parent;
         }
         return false;
+    }
+    /** Record which project a session belongs to, so a whole-project share can cover it. */
+    registerSessionWorkspace(sessionId, workspaceId) {
+        if (!sessionId || !workspaceId)
+            return;
+        this.sessionWorkspaces.set(sessionId, workspaceId);
+    }
+    hasWholeProjectGrant(userId, workspaceId) {
+        return this.wholeProjectGrants.get(workspaceId)?.has(userId) === true;
     }
     ownerOf(sessionId) { return this.sessionOwners.get(sessionId); }
     registerSessionOwner(sessionId, ownerUserId) {
@@ -246,6 +270,8 @@ export class AuthService {
             return true;
         if (this.workspaceGrants.get(workspaceId)?.has(user.id))
             return true;
+        if (this.hasWholeProjectGrant(user.id, workspaceId))
+            return true;
         return sessionIds.some((sessionId) => this.isSessionVisibleFor(user, sessionId));
     }
     /** Whether an administrator shared this session with the user through a project. */
@@ -262,7 +288,7 @@ export class AuthService {
      * users. Re-assigning replaces the previous session subset for those users;
      * users not named in this call keep their existing assignment.
      */
-    assignWorkspace(workspaceId, userIds, sessionIds) {
+    assignWorkspace(workspaceId, userIds, sessionIds, wholeProject = false) {
         if (!workspaceId)
             throw new Error('A workspace id is required.');
         const users = userIds.filter((userId, index) => userIds.indexOf(userId) === index);
@@ -271,17 +297,33 @@ export class AuthService {
         for (const userId of users)
             if (!this.users.has(userId))
                 throw new Error(`User not found: ${userId}`);
-        const sessions = sessionIds.filter((sessionId, index) => sessionIds.indexOf(sessionId) === index);
+        const sessions = wholeProject ? [] : sessionIds.filter((sessionId, index) => sessionIds.indexOf(sessionId) === index);
         const existing = this.workspaceGrants.get(workspaceId) ?? new Map();
         for (const userId of users)
             existing.set(userId, new Set(sessions));
         this.workspaceGrants.set(workspaceId, existing);
+        const whole = this.wholeProjectGrants.get(workspaceId) ?? new Set();
+        for (const userId of users) {
+            if (wholeProject)
+                whole.add(userId);
+            else
+                whole.delete(userId);
+        }
+        if (whole.size > 0)
+            this.wholeProjectGrants.set(workspaceId, whole);
+        else
+            this.wholeProjectGrants.delete(workspaceId);
     }
     revokeWorkspace(workspaceId, userId) {
         if (!userId) {
             this.workspaceGrants.delete(workspaceId);
+            this.wholeProjectGrants.delete(workspaceId);
             return;
         }
+        const whole = this.wholeProjectGrants.get(workspaceId);
+        whole?.delete(userId);
+        if (whole?.size === 0)
+            this.wholeProjectGrants.delete(workspaceId);
         const users = this.workspaceGrants.get(workspaceId);
         if (!users)
             return;
@@ -293,19 +335,25 @@ export class AuthService {
         const out = [];
         for (const [workspaceId, users] of this.workspaceGrants) {
             for (const [userId, sessions] of users)
-                out.push({ workspaceId, userId, sessionIds: [...sessions] });
+                out.push({ workspaceId, userId, sessionIds: [...sessions], wholeProject: this.hasWholeProjectGrant(userId, workspaceId) });
         }
         return out;
     }
     /** Replace the persisted assignment set (used when a remount reconciles config). */
     syncWorkspaceGrants(grants) {
         this.workspaceGrants.clear();
+        this.wholeProjectGrants.clear();
         for (const grant of grants) {
             if (!this.users.has(grant.userId))
                 continue;
             const users = this.workspaceGrants.get(grant.workspaceId) ?? new Map();
-            users.set(grant.userId, new Set(grant.sessionIds));
+            users.set(grant.userId, new Set(grant.wholeProject ? [] : grant.sessionIds));
             this.workspaceGrants.set(grant.workspaceId, users);
+            if (grant.wholeProject) {
+                const whole = this.wholeProjectGrants.get(grant.workspaceId) ?? new Set();
+                whole.add(grant.userId);
+                this.wholeProjectGrants.set(grant.workspaceId, whole);
+            }
         }
     }
     registerWorkspaceOwner(workspaceId, ownerUserId) {

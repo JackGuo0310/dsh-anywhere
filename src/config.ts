@@ -52,7 +52,12 @@ export const workspaceGrantSchema = z.object({
   workspaceId: z.string().min(1).max(200),
   userId: z.string().min(1).max(128),
   /** Sessions inside the workspace shared with that user; empty = project only. */
-  sessionIds: z.array(z.string().min(1).max(200)).max(5_000).default([])
+  sessionIds: z.array(z.string().min(1).max(200)).max(5_000).default([]),
+  /**
+   * Share the whole project: every session in it, including ones created later.
+   * Then `sessionIds` carries no meaning and stays empty.
+   */
+  wholeProject: z.boolean().default(false)
 }).strict()
 
 export const configSchema = z.object({
@@ -132,6 +137,8 @@ export function assertSafeConfig(value: unknown): RemoteAccessConfig {
     const key = `${grant.workspaceId}\u0000${grant.userId}`
     if (seenGrants.has(key)) throw new Error('Duplicate workspace assignment.')
     seenGrants.add(key)
+    // A whole-project share covers every session, so a stale subset is meaningless.
+    if (grant.wholeProject) grant.sessionIds = []
   }
   if (config.enabled && config.users.length > 0 && !config.users.some((user) => user.role === 'admin' && user.enabled)) {
     throw new Error('Enabled gateway requires an enabled administrator user.')

@@ -46,14 +46,15 @@ export declare class RemoteAccessService extends TypertRemoteService {
     }): Promise<unknown>;
     listWorkspaceGrants(): Promise<unknown>;
     /**
-     * Share one project with one or more users. The project is always assigned
-     * together with a session subset: assigning a bare session is not possible,
-     * and the caller may uncheck individual sessions (default: all of them).
+     * Share one project with one or more users. Either the whole project is shared —
+     * every session in it, including ones created later — or a session subset the
+     * caller picked; a bare session is never assigned on its own.
      */
     assignWorkspace(request: {
         workspaceId?: unknown;
         userIds?: unknown;
         sessionIds?: unknown;
+        wholeProject?: unknown;
     }): Promise<unknown>;
     revokeWorkspace(request: {
         workspaceId?: unknown;

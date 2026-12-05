@@ -277,8 +277,8 @@ export class RemoteGateway {
     transferOwnership(sessionId, toUserId) { this.auth.transferOwnership(sessionId, toUserId); }
     transferWorkspaceOwnership(workspaceId, toUserId) { this.auth.transferWorkspaceOwnership(workspaceId, toUserId); }
     listWorkspaceGrants() { return this.auth.listWorkspaceGrants(); }
-    assignWorkspace(workspaceId, userIds, sessionIds) {
-        this.auth.assignWorkspace(workspaceId, userIds, sessionIds);
+    assignWorkspace(workspaceId, userIds, sessionIds, wholeProject = false) {
+        this.auth.assignWorkspace(workspaceId, userIds, sessionIds, wholeProject);
         // The Host pushes no workspace change for an assignment, so drop the affected
         // users' streams; their client reconnects and rebuilds a filtered baseline.
         for (const userId of userIds)
@@ -558,7 +558,7 @@ export class RemoteGateway {
                     if (typeof workspaceId === 'string')
                         this.auth.forgetWorkspace(workspaceId);
                 }
-                this.harvestSessionParents(value);
+                this.harvestSessionFacts(value);
                 return filterJsonForUser(value, (id) => this.auth.isSessionVisibleFor({ id: user.id, role: user.role }, id), {
                     isWorkspaceVisible: (workspace) => this.auth.isWorkspaceVisible({ id: user.id, role: user.role }, workspace.workspaceId, workspace.sessionIds),
                 });
@@ -578,20 +578,27 @@ export class RemoteGateway {
      * sessions while a turn runs, so the user who started the turn never appears as
      * their owner; only the lineage says whose they are.
      */
-    harvestSessionParents(value, depth = 0) {
+    harvestSessionFacts(value, depth = 0) {
         if (depth > 8 || value === null || typeof value !== 'object')
             return;
         if (Array.isArray(value)) {
             for (const item of value)
-                this.harvestSessionParents(item, depth + 1);
+                this.harvestSessionFacts(item, depth + 1);
             return;
         }
         const row = value;
         if (typeof row.sessionId === 'string' && typeof row.parentSessionId === 'string') {
             this.auth.registerSessionParent(row.sessionId, row.parentSessionId);
         }
+        // A workspace view names its members; a whole-project share then covers them,
+        // including sessions created after the assignment.
+        if (typeof row.workspaceId === 'string' && Array.isArray(row.sessionIds)) {
+            for (const sessionId of row.sessionIds)
+                if (typeof sessionId === 'string')
+                    this.auth.registerSessionWorkspace(sessionId, row.workspaceId);
+        }
         for (const child of Object.values(row))
-            this.harvestSessionParents(child, depth + 1);
+            this.harvestSessionFacts(child, depth + 1);
     }
     /** Read a request body with the same limit as the proxy, for inspection. */
     async readBody(req) {
@@ -656,6 +663,8 @@ export class RemoteGateway {
             const muxFilter = user.role === 'admin' ? undefined : new MuxFilter({
                 isSessionVisible: (id) => this.auth.isSessionVisibleFor({ id: user.id, role: user.role }, id),
                 isWorkspaceVisible: (workspace) => this.auth.isWorkspaceVisible({ id: user.id, role: user.role }, workspace.workspaceId, workspace.sessionIds),
+                onWorkspaceSessions: (workspaceId, sessionIds) => { for (const sessionId of sessionIds)
+                    this.auth.registerSessionWorkspace(sessionId, workspaceId); },
             });
             bridgeWebSocket(socket, head, req, this.config.target, cookie, {
                 onClientMessage: (data) => {
@@ -707,7 +716,7 @@ export class RemoteGateway {
                         const parsed = JSON.parse(text);
                         // Session frames carry the parent of a subagent run; remember it before
                         // filtering so the same frame is not refused for the user who started it.
-                        this.harvestSessionParents(parsed);
+                        this.harvestSessionFacts(parsed);
                         const filtered = muxFilter.filterServerMessage(parsed);
                         return filtered === null ? null : JSON.stringify(filtered);
                     }

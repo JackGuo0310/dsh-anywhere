@@ -27,6 +27,13 @@ export declare class AuthService {
      * that user. The workspace itself is visible even when no session is checked.
      */
     private readonly workspaceGrants;
+    /**
+     * Projects shared as a whole: workspaceId -> userIds. Those users see every
+     * session of the project, including ones created after the assignment.
+     */
+    private readonly wholeProjectGrants;
+    /** Which project a session belongs to, learned from workspace views. */
+    private readonly sessionWorkspaces;
     readonly sessions: SessionStore;
     private readonly ipLimiter;
     private readonly accountLimiter;
@@ -71,6 +78,9 @@ export declare class AuthService {
      * session belongs to whoever may see the session it descends from.
      */
     isSessionVisibleFor(user: Pick<UserRecord, 'id' | 'role'>, sessionId: string): boolean;
+    /** Record which project a session belongs to, so a whole-project share can cover it. */
+    registerSessionWorkspace(sessionId: string, workspaceId: string): void;
+    hasWholeProjectGrant(userId: string, workspaceId: string): boolean;
     ownerOf(sessionId: string): string | undefined;
     registerSessionOwner(sessionId: string, ownerUserId: string): void;
     transferOwnership(sessionId: string, toUserId: string): void;
@@ -92,18 +102,20 @@ export declare class AuthService {
      * users. Re-assigning replaces the previous session subset for those users;
      * users not named in this call keep their existing assignment.
      */
-    assignWorkspace(workspaceId: string, userIds: readonly string[], sessionIds: readonly string[]): void;
+    assignWorkspace(workspaceId: string, userIds: readonly string[], sessionIds: readonly string[], wholeProject?: boolean): void;
     revokeWorkspace(workspaceId: string, userId?: string): void;
     listWorkspaceGrants(): Array<{
         workspaceId: string;
         userId: string;
         sessionIds: string[];
+        wholeProject: boolean;
     }>;
     /** Replace the persisted assignment set (used when a remount reconciles config). */
     syncWorkspaceGrants(grants: readonly {
         workspaceId: string;
         userId: string;
         sessionIds: readonly string[];
+        wholeProject?: boolean;
     }[]): void;
     registerWorkspaceOwner(workspaceId: string, ownerUserId: string): void;
     forgetWorkspace(workspaceId: string): void;

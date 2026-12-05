@@ -354,21 +354,22 @@ let RemoteAccessService = (() => {
             return { grants, users };
         }
         /**
-         * Share one project with one or more users. The project is always assigned
-         * together with a session subset: assigning a bare session is not possible,
-         * and the caller may uncheck individual sessions (default: all of them).
+         * Share one project with one or more users. Either the whole project is shared —
+         * every session in it, including ones created later — or a session subset the
+         * caller picked; a bare session is never assigned on its own.
          */
         async assignWorkspace(request) {
             const workspaceId = stringOf(request?.workspaceId, 'workspaceId');
             const userIds = Array.isArray(request?.userIds) ? request.userIds.filter((id) => typeof id === 'string' && id.length > 0) : [];
-            const sessionIds = Array.isArray(request?.sessionIds) ? request.sessionIds.filter((id) => typeof id === 'string' && id.length > 0) : [];
+            const wholeProject = request?.wholeProject === true;
+            const sessionIds = wholeProject ? [] : Array.isArray(request?.sessionIds) ? request.sessionIds.filter((id) => typeof id === 'string' && id.length > 0) : [];
             if (userIds.length === 0)
                 throw new Error('Select at least one user.');
             if (this.gateway)
-                this.gateway.assignWorkspace(workspaceId, userIds, sessionIds);
-            const grants = mergeGrants(this.config.workspaceGrants, workspaceId, userIds, sessionIds);
+                this.gateway.assignWorkspace(workspaceId, userIds, sessionIds, wholeProject);
+            const grants = mergeGrants(this.config.workspaceGrants, workspaceId, userIds, sessionIds, wholeProject);
             await this.persistUsers(await this.currentUserConfigs(), grants);
-            return { assigned: true, workspaceId, userIds, sessionIds };
+            return { assigned: true, workspaceId, userIds, sessionIds, wholeProject };
         }
         async revokeWorkspace(request) {
             const workspaceId = stringOf(request?.workspaceId, 'workspaceId');
@@ -616,11 +617,11 @@ let RemoteAccessService = (() => {
 })();
 export { RemoteAccessService };
 /** Fold one assignment into the persisted grant list (replacing that user's subset). */
-function mergeGrants(grants, workspaceId, userIds, sessionIds) {
+function mergeGrants(grants, workspaceId, userIds, sessionIds, wholeProject = false) {
     const out = grants.map((grant) => ({ ...grant, sessionIds: [...grant.sessionIds] }));
     for (const userId of userIds) {
         const index = out.findIndex((grant) => grant.workspaceId === workspaceId && grant.userId === userId);
-        const next = { workspaceId, userId, sessionIds: [...sessionIds] };
+        const next = { workspaceId, userId, sessionIds: wholeProject ? [] : [...sessionIds], wholeProject };
         if (index >= 0)
             out[index] = next;
         else

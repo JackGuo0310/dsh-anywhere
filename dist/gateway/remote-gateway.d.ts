@@ -64,7 +64,7 @@ export declare class RemoteGateway {
         userId: string;
         sessionIds: string[];
     }>;
-    assignWorkspace(workspaceId: string, userIds: readonly string[], sessionIds: readonly string[]): void;
+    assignWorkspace(workspaceId: string, userIds: readonly string[], sessionIds: readonly string[], wholeProject?: boolean): void;
     revokeWorkspace(workspaceId: string, userId?: string): void;
     /** Force a user's Remote mux streams to reconnect (used after access changes). */
     closeUserSockets(userId: string): void;
@@ -96,7 +96,7 @@ export declare class RemoteGateway {
      * sessions while a turn runs, so the user who started the turn never appears as
      * their owner; only the lineage says whose they are.
      */
-    private harvestSessionParents;
+    private harvestSessionFacts;
     /** Read a request body with the same limit as the proxy, for inspection. */
     private readBody;
     private handleUpgrade;

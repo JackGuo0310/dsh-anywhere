@@ -297,6 +297,7 @@ export class MuxFilter {
         stream.workspaces.set(view.workspaceId, { ...view, workspaceId: view.workspaceId, sessionIds });
         if (!stream.order.includes(view.workspaceId))
             stream.order.push(view.workspaceId);
+        this.options.onWorkspaceSessions?.(view.workspaceId, sessionIds);
     }
     workspaceBaseline(stream) {
         const visible = [...stream.workspaces.values()].filter((workspace) => this.options.isWorkspaceVisible(workspace));

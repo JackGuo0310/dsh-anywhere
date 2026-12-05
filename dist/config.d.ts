@@ -76,13 +76,20 @@ export declare const workspaceGrantSchema: z.ZodObject<{
     userId: z.ZodString;
     /** Sessions inside the workspace shared with that user; empty = project only. */
     sessionIds: z.ZodDefault<z.ZodArray<z.ZodString, "many">>;
+    /**
+     * Share the whole project: every session in it, including ones created later.
+     * Then `sessionIds` carries no meaning and stays empty.
+     */
+    wholeProject: z.ZodDefault<z.ZodBoolean>;
 }, "strict", z.ZodTypeAny, {
+    wholeProject: boolean;
     workspaceId: string;
     userId: string;
     sessionIds: string[];
 }, {
     workspaceId: string;
     userId: string;
+    wholeProject?: boolean | undefined;
     sessionIds?: string[] | undefined;
 }>;
 export declare const configSchema: z.ZodObject<{
@@ -150,13 +157,20 @@ export declare const configSchema: z.ZodObject<{
         userId: z.ZodString;
         /** Sessions inside the workspace shared with that user; empty = project only. */
         sessionIds: z.ZodDefault<z.ZodArray<z.ZodString, "many">>;
+        /**
+         * Share the whole project: every session in it, including ones created later.
+         * Then `sessionIds` carries no meaning and stays empty.
+         */
+        wholeProject: z.ZodDefault<z.ZodBoolean>;
     }, "strict", z.ZodTypeAny, {
+        wholeProject: boolean;
         workspaceId: string;
         userId: string;
         sessionIds: string[];
     }, {
         workspaceId: string;
         userId: string;
+        wholeProject?: boolean | undefined;
         sessionIds?: string[] | undefined;
     }>, "many">>;
     frp: z.ZodOptional<z.ZodObject<{
@@ -233,6 +247,7 @@ export declare const configSchema: z.ZodObject<{
     version: 3;
     adminConfigured: boolean;
     workspaceGrants: {
+        wholeProject: boolean;
         workspaceId: string;
         userId: string;
         sessionIds: string[];
@@ -304,6 +319,7 @@ export declare const configSchema: z.ZodObject<{
     workspaceGrants?: {
         workspaceId: string;
         userId: string;
+        wholeProject?: boolean | undefined;
         sessionIds?: string[] | undefined;
     }[] | undefined;
 }>;

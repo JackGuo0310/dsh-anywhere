@@ -180,6 +180,8 @@ interface MuxStream {
 export interface MuxFilterOptions {
   isSessionVisible: (sessionId: string) => boolean
   isWorkspaceVisible: (workspace: WorkspaceLike) => boolean
+  /** Report a project's current members, so whole-project shares can cover them. */
+  onWorkspaceSessions?: (workspaceId: string, sessionIds: readonly string[]) => void
 }
 
 /**
@@ -292,6 +294,7 @@ export class MuxFilter {
     const sessionIds = Array.isArray(view.sessionIds) ? view.sessionIds.filter((id): id is string => typeof id === 'string') : []
     stream.workspaces.set(view.workspaceId, { ...view, workspaceId: view.workspaceId, sessionIds } as WorkspaceLike & Record<string, unknown>)
     if (!stream.order.includes(view.workspaceId)) stream.order.push(view.workspaceId)
+    this.options.onWorkspaceSessions?.(view.workspaceId, sessionIds)
   }
 
   private workspaceBaseline(stream: MuxStream): Record<string, unknown> {
