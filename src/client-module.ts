@@ -427,10 +427,18 @@ function UsersSection({ t, call, React }: { t: Translator, call: HostCall, React
   }
   const grantRow = (grant: WorkspaceGrantRow) => {
     const workspace = workspaces.find((item) => item.workspaceId === grant.workspaceId)
+    const total = workspace?.sessionIds.length ?? 0
+    // Only sessions still inside the project count as shared; a deleted one is not.
+    const shared = workspace ? grant.sessionIds.filter((sessionId) => workspace.sessionIds.includes(sessionId)).length : grant.sessionIds.length
+    const scope = grant.wholeProject
+      ? t('wholeProjectCount').replace('{count}', String(total))
+      : shared > 0
+        ? t('sessionsSharedOfTotal').replace('{shared}', String(shared)).replace('{total}', String(total))
+        : t('projectOnly')
     return h('div', { className: 'dra-row', key: `${grant.workspaceId}:${grant.userId}` },
       h('div', { className: 'dra-rowText' },
         h('span', { className: 'dra-title' }, workspace?.title ?? grant.workspaceId),
-        h('p', { className: 'dra-desc' }, `${t('assignTo')} ${users.find((user) => user.id === grant.userId)?.username ?? grant.userId} · ${grant.wholeProject ? t('wholeProjectOnly') : grant.sessionIds.length ? t('sessionsSharedCount').replace('{count}', String(grant.sessionIds.length)) : t('projectOnly')}`)),
+        h('p', { className: 'dra-desc' }, `${t('assignTo')} ${users.find((user) => user.id === grant.userId)?.username ?? grant.userId} · ${scope}`)),
       h('div', { className: 'dra-control' },
         button('revokeAssignment', () => void run('revokeWorkspace', { request: { workspaceId: grant.workspaceId, userId: grant.userId } }, 'workspaceRevoked'), { small: true, key: `revoke-${grant.workspaceId}-${grant.userId}` })))
   }

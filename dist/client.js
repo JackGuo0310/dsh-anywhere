@@ -123,6 +123,8 @@
       "noGrants": "No project assignments yet.",
       "projectOnly": "Project only",
       "sessionsSharedCount": "{count} sessions shared",
+      "sessionsSharedOfTotal": "Shared {shared} of {total} sessions",
+      "wholeProjectCount": "Whole project ({count} sessions now)",
       "pagePrev": "Previous",
       "pageNext": "Next",
       "pageOf": "Page {page} of {pages}",
@@ -287,6 +289,8 @@
       "noGrants": "\u6682\u65E0\u9879\u76EE\u5206\u914D\u3002",
       "projectOnly": "\u4EC5\u9879\u76EE",
       "sessionsSharedCount": "\u5171\u4EAB {count} \u4E2A\u4F1A\u8BDD",
+      "sessionsSharedOfTotal": "\u5DF2\u5171\u4EAB {shared}/{total} \u4E2A\u4F1A\u8BDD",
+      "wholeProjectCount": "\u6574\u4E2A\u9879\u76EE\uFF08\u5F53\u524D {count} \u4E2A\u4F1A\u8BDD\uFF09",
       "pagePrev": "\u4E0A\u4E00\u9875",
       "pageNext": "\u4E0B\u4E00\u9875",
       "pageOf": "\u7B2C {page}/{pages} \u9875",
@@ -334,7 +338,7 @@
   };
 
   // src/version.generated.ts
-  var pluginVersion = "0.3.7";
+  var pluginVersion = "0.3.8";
 
   // src/client-module.ts
   var sectionId = "dsh-remote-access";
@@ -970,6 +974,9 @@ select.dra-input{appearance:auto}
     };
     const grantRow = (grant) => {
       const workspace = workspaces.find((item) => item.workspaceId === grant.workspaceId);
+      const total = workspace?.sessionIds.length ?? 0;
+      const shared = workspace ? grant.sessionIds.filter((sessionId) => workspace.sessionIds.includes(sessionId)).length : grant.sessionIds.length;
+      const scope = grant.wholeProject ? t("wholeProjectCount").replace("{count}", String(total)) : shared > 0 ? t("sessionsSharedOfTotal").replace("{shared}", String(shared)).replace("{total}", String(total)) : t("projectOnly");
       return h(
         "div",
         { className: "dra-row", key: `${grant.workspaceId}:${grant.userId}` },
@@ -977,7 +984,7 @@ select.dra-input{appearance:auto}
           "div",
           { className: "dra-rowText" },
           h("span", { className: "dra-title" }, workspace?.title ?? grant.workspaceId),
-          h("p", { className: "dra-desc" }, `${t("assignTo")} ${users.find((user) => user.id === grant.userId)?.username ?? grant.userId} \xB7 ${grant.wholeProject ? t("wholeProjectOnly") : grant.sessionIds.length ? t("sessionsSharedCount").replace("{count}", String(grant.sessionIds.length)) : t("projectOnly")}`)
+          h("p", { className: "dra-desc" }, `${t("assignTo")} ${users.find((user) => user.id === grant.userId)?.username ?? grant.userId} \xB7 ${scope}`)
         ),
         h(
           "div",

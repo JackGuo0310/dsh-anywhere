@@ -123,6 +123,8 @@
     "noGrants": "No project assignments yet.",
     "projectOnly": "Project only",
     "sessionsSharedCount": "{count} sessions shared",
+    "sessionsSharedOfTotal": "Shared {shared} of {total} sessions",
+    "wholeProjectCount": "Whole project ({count} sessions now)",
     "pagePrev": "Previous",
     "pageNext": "Next",
     "pageOf": "Page {page} of {pages}",
