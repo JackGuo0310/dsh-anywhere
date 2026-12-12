@@ -1,2 +1,2 @@
-export declare const pluginVersion = "0.3.9";
+export declare const pluginVersion = "0.3.10";
 //# sourceMappingURL=version.generated.d.ts.map

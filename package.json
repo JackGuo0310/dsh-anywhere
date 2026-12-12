@@ -1,13 +1,13 @@
 {
   "name": "@dsh-community/dsh-remote-access",
-  "version": "0.3.9",
+  "version": "0.3.10",
   "description": "Authenticated remote-access gateway for the DeepSeek Harness Web GUI",
   "type": "module",
   "private": false,
   "license": "MIT",
   "engines": {
     "node": ">=22",
-    "dsh": "^0.2.1-alpha.4 || ^0.3.0-alpha.1"
+    "dsh": ">=0.2.1-alpha.4 <0.4"
   },
   "exports": {
     ".": "./dist/index.js",
@@ -47,9 +47,9 @@
     "test:watch": "node --test --watch dist/test/**/*.test.js"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.5-alpha.2 || ^4.2.0-alpha.4",
-    "@deepseek-ai/dsh-credentials": "^0.2.1-alpha.4 || ^0.3.0-alpha.1",
-    "@deepseek-ai/dsh-typert-protocol": "^0.2.1-alpha.4 || ^0.3.0-alpha.1"
+    "@deepseek-ai/cordis": ">=4.0.5-alpha.2 <5",
+    "@deepseek-ai/dsh-credentials": ">=0.2.1-alpha.4 <0.4",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.2.1-alpha.4 <0.4"
   },
   "dependencies": {
     "ws": "^8.18.0",
