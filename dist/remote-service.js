@@ -249,7 +249,7 @@ let RemoteAccessService = (() => {
             const editor = this.ctx.get('configEditor');
             if (!editor)
                 throw new Error('DSH configuration editor is unavailable.');
-            const entry = editor.entries().find((item) => item.options?.id === 'dsh-remote-access' || item.options?.name === '@dsh-community/dsh-remote-access');
+            const entry = editor.entries().find((item) => item.options?.id === 'dsh-remote-access' || item.options?.name === '@jackguo0310/dsh-anywhere');
             if (!entry)
                 throw new Error('Remote access configuration entry was not found.');
             await editor.edit(entry, () => ({ ...next }));
@@ -271,7 +271,7 @@ let RemoteAccessService = (() => {
             const editor = this.ctx.get('configEditor');
             if (!editor)
                 return;
-            const entry = editor.entries().find((item) => item.options?.id === 'dsh-remote-access' || item.options?.name === '@dsh-community/dsh-remote-access');
+            const entry = editor.entries().find((item) => item.options?.id === 'dsh-remote-access' || item.options?.name === '@jackguo0310/dsh-anywhere');
             if (!entry)
                 return;
             await editor.edit(entry, () => ({ ...next }));
@@ -316,11 +316,24 @@ let RemoteAccessService = (() => {
             const registry = this.ctx.get('workspaceRegistry');
             if (!registry || typeof registry.list !== 'function')
                 return { workspaces: [] };
+            const environments = registry.environments;
+            const pathOf = (workspace) => {
+                const environmentId = workspace.defaultEnvironmentId;
+                if (typeof environmentId === 'string' && environmentId) {
+                    try {
+                        const directory = environments?.mainDirectory?.(environmentId);
+                        if (typeof directory === 'string' && directory.length > 0)
+                            return directory;
+                    }
+                    catch { /* An older host has no environments; a stale id falls back to its own path. */ }
+                }
+                return typeof workspace.path === 'string' ? workspace.path : '';
+            };
             const workspaces = registry.list().flatMap((workspace) => {
                 const workspaceId = typeof workspace.id === 'string' ? workspace.id : workspace.workspaceId;
                 if (!workspaceId)
                     return [];
-                const path = typeof workspace.path === 'string' ? workspace.path : '';
+                const path = pathOf(workspace);
                 const title = typeof workspace.title === 'string' && workspace.title.length > 0 ? workspace.title : path || workspaceId;
                 return [{ workspaceId, title, path, sessionIds: [...(workspace.sessionIds ?? [])] }];
             });

@@ -166,10 +166,17 @@ export function filterWorkspaceView<T extends WorkspaceLike>(view: T, isSessionV
 
 // --- Remote mux filtering ---------------------------------------------------
 
+/** The subset of a DSH 0.4 EnvironmentView needed to keep filtered baselines complete. */
+interface EnvironmentLike extends Record<string, unknown> {
+  environmentId: string
+}
+
 /** One logical stream's known endpoint plus the workspace state seen so far. */
 interface MuxStream {
   endpoint: string
   workspaces: Map<string, WorkspaceLike & Record<string, unknown>>
+  /** DSH 0.4: the default environment of each delivered workspace, keyed by id. */
+  environments: Map<string, EnvironmentLike>
   order: string[]
   archived: string[]
   pinned: string[]
@@ -201,7 +208,7 @@ export class MuxFilter {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
     const message = parsed as Record<string, unknown>
     if (message.type !== 'open' || typeof message.streamId !== 'string' || typeof message.endpoint !== 'string') return
-    this.streams.set(message.streamId, { endpoint: message.endpoint, workspaces: new Map(), order: [], archived: [], pinned: [], deliveredBaseline: false })
+    this.streams.set(message.streamId, { endpoint: message.endpoint, workspaces: new Map(), environments: new Map(), order: [], archived: [], pinned: [], deliveredBaseline: false })
   }
 
   /** Forget a finished stream so long-lived connections do not accumulate state. */
@@ -260,18 +267,37 @@ export class MuxFilter {
       if (!baseline || typeof baseline !== 'object' || Array.isArray(baseline)) return
       const record = baseline as Record<string, unknown>
       stream.workspaces.clear()
+      stream.environments.clear()
       stream.order = []
       if (Array.isArray(record.items)) {
         for (const item of record.items) this.upsertWorkspace(stream, item)
+      }
+      if (Array.isArray(record.environments)) {
+        for (const environment of record.environments) this.upsertEnvironment(stream, environment)
       }
       stream.archived = Array.isArray(record.archivedSessionIds) ? record.archivedSessionIds.filter((id): id is string => typeof id === 'string') : []
       stream.pinned = Array.isArray(record.pinnedSessionIds) ? record.pinnedSessionIds.filter((id): id is string => typeof id === 'string') : []
       return
     }
-    if (frame.type === 'upsert') { this.upsertWorkspace(stream, frame.workspace); return }
+    if (frame.type === 'upsert') {
+      this.upsertEnvironment(stream, frame.defaultEnv)
+      this.upsertWorkspace(stream, frame.workspace)
+      return
+    }
     if (frame.type === 'remove' && typeof frame.workspaceId === 'string') {
+      const removed = stream.workspaces.get(frame.workspaceId)
+      const environmentId = removed?.defaultEnvironmentId
+      if (typeof environmentId === 'string') stream.environments.delete(environmentId)
       stream.workspaces.delete(frame.workspaceId)
       stream.order = stream.order.filter((id) => id !== frame.workspaceId)
+      return
+    }
+    if (frame.type === 'environment') {
+      this.upsertEnvironment(stream, frame.environment)
+      return
+    }
+    if (frame.type === 'environmentRemoved' && typeof frame.environmentId === 'string') {
+      stream.environments.delete(frame.environmentId)
       return
     }
     if (frame.type === 'order' && Array.isArray(frame.workspaceIds)) {
@@ -287,6 +313,13 @@ export class MuxFilter {
     }
   }
 
+  private upsertEnvironment(stream: MuxStream, value: unknown): void {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return
+    const environment = value as Record<string, unknown>
+    if (typeof environment.environmentId !== 'string' || !environment.environmentId) return
+    stream.environments.set(environment.environmentId, { ...environment, environmentId: environment.environmentId })
+  }
+
   private upsertWorkspace(stream: MuxStream, value: unknown): void {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return
     const view = value as Record<string, unknown>
@@ -298,12 +331,25 @@ export class MuxFilter {
   }
 
   private workspaceBaseline(stream: MuxStream): Record<string, unknown> {
-    const visible = [...stream.workspaces.values()].filter((workspace) => this.options.isWorkspaceVisible(workspace))
+    // A DSH 0.4 workspace owns a default environment. The browser's complete
+    // baseline pairs every visible workspace with that environment, so withhold
+    // a workspace whose environment has not arrived (or was just removed) until
+    // both are present again. Legacy hosts without environments keep working.
+    const visible = [...stream.workspaces.values()].filter((workspace) => this.options.isWorkspaceVisible(workspace)
+      && (typeof workspace.defaultEnvironmentId !== 'string' || stream.environments.has(workspace.defaultEnvironmentId)))
     const visibleIds = new Set(visible.map((workspace) => workspace.workspaceId))
     const ordered = [...stream.order.filter((id) => visibleIds.has(id)), ...visible.map((workspace) => workspace.workspaceId).filter((id) => !stream.order.includes(id))]
     const byId = new Map(visible.map((workspace) => [workspace.workspaceId, workspace]))
+    const items = ordered.flatMap((id) => { const workspace = byId.get(id); return workspace ? [filterWorkspaceView(workspace, this.options.isSessionVisible)] : [] })
+    const environments = items.flatMap((workspace) => {
+      const environmentId = workspace.defaultEnvironmentId
+      if (typeof environmentId !== 'string') return []
+      const environment = stream.environments.get(environmentId)
+      return environment ? [environment] : []
+    })
     return {
-      items: ordered.flatMap((id) => { const workspace = byId.get(id); return workspace ? [filterWorkspaceView(workspace, this.options.isSessionVisible)] : [] }),
+      items,
+      environments,
       archivedSessionIds: stream.archived.filter((id) => this.options.isSessionVisible(id)),
       pinnedSessionIds: stream.pinned.filter((id) => this.options.isSessionVisible(id)),
     }

@@ -1,6 +1,6 @@
 import { createClientModule } from './client-module.js';
 window.__ModuleLoader__?.load({
-    id: '@dsh-community/dsh-remote-access',
+    id: '@jackguo0310/dsh-anywhere',
     factory(require) {
         return createClientModule(require('react'));
     },

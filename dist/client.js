@@ -338,7 +338,7 @@
   };
 
   // src/version.generated.ts
-  var pluginVersion = "0.3.10";
+  var pluginVersion = "0.3.11";
 
   // src/client-module.ts
   var sectionId = "dsh-remote-access";
@@ -700,7 +700,7 @@ select.dra-input{appearance:auto}
         "div",
         { className: "dra-headingRow" },
         h("h2", { className: "dra-heading" }, t("title")),
-        h("span", { className: "dra-tag", title: `@dsh-community/dsh-remote-access v${pluginVersion}` }, `v${pluginVersion}`)
+        h("span", { className: "dra-tag", title: `@jackguo0310/dsh-anywhere v${pluginVersion}` }, `v${pluginVersion}`)
       ),
       h("p", { className: "dra-intro" }, t("subuserNote")),
       accountGroup
@@ -712,7 +712,7 @@ select.dra-input{appearance:auto}
         "div",
         { className: "dra-headingRow" },
         h("h2", { className: "dra-heading" }, t("title")),
-        h("span", { className: "dra-tag", title: `@dsh-community/dsh-remote-access v${pluginVersion}` }, `v${pluginVersion}`)
+        h("span", { className: "dra-tag", title: `@jackguo0310/dsh-anywhere v${pluginVersion}` }, `v${pluginVersion}`)
       ),
       h("p", { className: "dra-intro" }, t("summary")),
       h("p", { className: "dra-note" }, t("safetyBody")),
@@ -1075,7 +1075,7 @@ select.dra-input{appearance:auto}
 
   // src/client-entry.ts
   window.__ModuleLoader__?.load({
-    id: "@dsh-community/dsh-remote-access",
+    id: "@jackguo0310/dsh-anywhere",
     factory(require2) {
       return createClientModule(require2("react"));
     }

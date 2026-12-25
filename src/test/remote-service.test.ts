@@ -189,7 +189,7 @@ test('common settings are persisted through configEditor', async () => {
     async set(ref: string, value: string) { values.set(ref, value) },
   }
   const configEditor = {
-    entries: () => [{ options: { id: 'dsh-remote-access', name: '@dsh-community/dsh-remote-access' } }],
+    entries: () => [{ options: { id: 'dsh-remote-access', name: '@jackguo0310/dsh-anywhere' } }],
     async edit(_entry: unknown, change: (current: Record<string, unknown>, inherited: Record<string, unknown>) => Record<string, unknown>) { saved = change({ enabled: false }, {}) },
   }
   ;(ctx as unknown as { get(name: string): unknown }).get = (name: string) => name === 'credentials' ? credentials : name === 'configEditor' ? configEditor : undefined
@@ -244,7 +244,7 @@ test('saving configuration remounts the gateway on the new listener without a DS
       }
     : name === 'configEditor'
       ? {
-          entries: () => [{ options: { id: 'dsh-remote-access', name: '@dsh-community/dsh-remote-access' } }],
+    entries: () => [{ options: { id: 'dsh-remote-access', name: '@jackguo0310/dsh-anywhere' } }],
           async edit(_entry: unknown, change: (current: Record<string, unknown>) => Record<string, unknown>) {
             persisted = change(persisted)
             reconciliations++
@@ -356,6 +356,31 @@ test('the assignment picker lists the Host project registry', async () => {
     workspaces: [
       { workspaceId: 'w1', title: '项目一', path: 'D:/one', sessionIds: ['s1', 's2'] },
       { workspaceId: 'w2', title: 'w2', path: '', sessionIds: [] },
+    ],
+  })
+})
+
+test('the assignment picker reads a DSH 0.4 workspace directory from its default environment', async () => {
+  const ctx = new Context()
+  ;(ctx as unknown as { get(name: string): unknown }).get = (name: string) => name === 'workspaceRegistry'
+    ? {
+        list: () => [
+          { id: 'w4', title: '项目四', defaultEnvironmentId: 'env-4', sessionIds: ['s4'] },
+          { id: 'w5', title: '', defaultEnvironmentId: 'env-missing', path: 'D:/fallback', sessionIds: [] },
+        ],
+        environments: {
+          mainDirectory: (id: string) => {
+            if (id === 'env-4') return 'D:/four'
+            throw new Error('environment unknown')
+          },
+        },
+      }
+    : undefined
+  const service = new RemoteAccessService(ctx, assertSafeConfig({ listenPort: 4173 }))
+  assert.deepEqual(await service.listWorkspaces(), {
+    workspaces: [
+      { workspaceId: 'w4', title: '项目四', path: 'D:/four', sessionIds: ['s4'] },
+      { workspaceId: 'w5', title: 'D:/fallback', path: 'D:/fallback', sessionIds: [] },
     ],
   })
 })

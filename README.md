@@ -53,35 +53,37 @@
 
 ## 版本兼容性
 
-当前 `v0.3.10` 面向 DeepSeek Harness `0.2.1-alpha.4` ~ `0.3.x` 运行时。`engines.dsh` 一条范围声明全部支持版本（存在时它单独决定 DSH 的兼容判定）：
+当前 `v0.3.11` 面向 DeepSeek Harness `0.2.1-alpha.4` ~ `0.4.x` 运行时。`engines.dsh` 一条范围声明全部支持版本（存在时它单独决定 DSH 的兼容判定）：
 
 ```json
-"engines": { "dsh": ">=0.2.1-alpha.4 <0.4" }
+"engines": { "dsh": ">=0.2.1-alpha.4 <0.5" }
 ```
 
 - `@deepseek-ai/cordis`：`>=4.0.5-alpha.2 <5`
-- `@deepseek-ai/dsh-credentials`：`>=0.2.1-alpha.4 <0.4`
-- `@deepseek-ai/dsh-typert-protocol`：`>=0.2.1-alpha.4 <0.4`
+- `@deepseek-ai/dsh-credentials`：`>=0.2.1-alpha.4 <0.5`
+- `@deepseek-ai/dsh-typert-protocol`：`>=0.2.1-alpha.4 <0.5`
 
 DSH 的兼容判定用 `includePrerelease: true`，所以这种范围能同时覆盖 alpha、rc 与正式版；按元组写 `^0.3.0-alpha.1` 反而只覆盖 0.3.0 一个元组的预发布，每个新 alpha 元组都得再加一段。下界停在 `0.2.1-alpha.4` 是本插件实际验证过的起点，再往下（0.1.x 等）的插件面不同，不声明支持。
 
 不要在 DSH 提示不兼容时用版本豁免强装：豁免是风险接受，不是修复。确实需要跑未覆盖的版本时，改这里的范围并重新验证。
 
+`v0.3.11` 起适配 DSH `0.4`：Workspace 实体移除 `path`，项目选择器改由 `workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)` 读取默认环境主目录；网关的 `workspace/follow` 过滤补齐 `environments` 基线以及 `environment` / `environmentRemoved` 增量，保证子用户收到的 `replace` 快照与 DSH 0.4 客户端的 Workspace 模型一致。0.4 之前没有 environments 的旧帧继续兼容。
+
 `0.2.2-rc.2` 起 DSH 要求 Web 入口登录，并把入口令牌从 Connection 移到 `webserver/entry-url` 事件：本插件优先在该事件上现场收集令牌，仅在旧宿主上回退到 `Connection.authenticatedUrl()`。
 
 ## 安装（Git tag）
 
-`v0.3.10` 尚未发布到 npm。可在目标机器使用 Git tag 安装：
+包名现为 `@jackguo0310/dsh-anywhere`（原 `@dsh-community/dsh-remote-access`）。`v0.3.11` 尚未发布到 npm。可在目标机器使用 Git tag 安装：
 
 ```powershell
 # dsh 会将 bundle 安装到指定 profile；按你的实际 profile 名替换 web。
-dsh plugin --profile web add https://github.com/JackGuo0310/dsh-anywhere.git#v0.3.10
+dsh plugin --profile web add https://github.com/JackGuo0310/dsh-anywhere.git#v0.3.11
 ```
 
 也可先克隆该 tag 并从本地目录安装：
 
 ```powershell
-git clone --branch v0.3.10 --depth 1 https://github.com/JackGuo0310/dsh-anywhere.git
+git clone --branch v0.3.11 --depth 1 https://github.com/JackGuo0310/dsh-anywhere.git
 dsh plugin --profile web add .\dsh-anywhere
 ```
 
@@ -139,6 +141,7 @@ npm test
 - `v0.3.8` 已分配列表改为显示「已共享 {shared}/{total} 个会话」：shared 只算项目里仍存在的会话，total 是项目当前会话数；整项目授权显示「整个项目（当前 {count} 个会话）」。70/70 测试通过。
 - `v0.3.9` 兼容 DeepSeek Harness `0.3.0-alpha.1`：原先只声明 peer 依赖范围，DSH 按 peer 版本判定并直接跳过整个 bundle。现改为声明 `engines.dsh: ^0.2.1-alpha.4 || ^0.3.0-alpha.1`，peer 范围同步放宽到 cordis `^4.2.0-alpha.4`、credentials/typert-protocol `^0.3.0-alpha.1`。已用 0.3.0-alpha.1 的包重新 `npm run build` 与 `npm test`（70/70 通过），并逐个核对所用 DSH 面仍在：`TypertRemoteService`/`Remote`、`webserver/entry-url`、`workspaceRegistry.list`、`sessionQuery.readTitle`、`settings.section`、client `inject` 写法。注意：安装目录自带的升级指南只到 `v0.2.3-alpha.4`，`0.3.0-alpha.1` 的变更没有对应指南，运行时行为仍需在宿主实际验证。
 - `v0.3.10` 把 DSH 兼容声明收成单段范围 `engines.dsh: >=0.2.1-alpha.4 <0.4`（peer 同步为 cordis `>=4.0.5-alpha.2 <5`、dsh-credentials/dsh-typert-protocol `>=0.2.1-alpha.4 <0.4`）。DSH 的判定用 `semver.satisfies(..., { includePrerelease: true })`，因此这一条范围同时覆盖 0.2.1-alpha.4 起到 0.3.x 的所有 alpha/rc/正式版，不必每个新 alpha 元组再补一段（`^0.3.0-alpha.1` 这类写法只覆盖 0.3.0 一个元组的预发布）。下界保持已验证的起点，不降到 0.1.x。70/70 测试通过。
+- `v0.3.11` 适配 DeepSeek Harness `0.4.0-alpha.1`，并把包名改为 `@jackguo0310/dsh-anywhere`（插件行 id 仍为 `dsh-remote-access`，仓库仍为 `JackGuo0310/dsh-anywhere`）。`engines.dsh` 放宽为 `>=0.2.1-alpha.4 <0.5`，credentials/typert-protocol peer 同步为 `<0.5`，cordis peer 保持 `>=4.0.5-alpha.2 <5`；开发依赖对齐 0.4 运行时（cordis `4.2.2-alpha.3`、credentials/typert-protocol `0.4.0-alpha.1`）。两处 0.4 真实接口变化：Workspace 实体不再有 `path`，项目选择器改读 `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)` 并保留旧宿主 `path` 回退；子用户 `workspace/follow` 过滤在 `replace` 快照中补齐与可见项目一一对应的 `environments`，并处理 `environment` / `environmentRemoved` 增量，避免丢弃环境或让项目短暂引用已移除环境。新增 0.4 workspace 目录测试与 4 条工作区流测试，`npm run check`、`npm run build`、75/75 测试通过。
 
 ## 已知限制
 

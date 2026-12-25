@@ -1,7 +1,7 @@
 import { dictionaries, localeNamespace } from './locale.generated.js'
 import { pluginVersion } from './version.generated.js'
 
-const packageId = '@dsh-community/dsh-remote-access'
+const packageId = '@jackguo0310/dsh-anywhere'
 const sectionId = 'dsh-remote-access'
 const remoteNamespace = 'dshRemoteAccess'
 
@@ -238,14 +238,14 @@ function SettingsSection({ t, call, React }: { t: Translator, call: HostCall, Re
   if (!isAdmin) return h('main', { className: 'dra-page' },
     h('div', { className: 'dra-headingRow' },
       h('h2', { className: 'dra-heading' }, t('title')),
-      h('span', { className: 'dra-tag', title: `@dsh-community/dsh-remote-access v${pluginVersion}` }, `v${pluginVersion}`)),
+    h('span', { className: 'dra-tag', title: `@jackguo0310/dsh-anywhere v${pluginVersion}` }, `v${pluginVersion}`)),
     h('p', { className: 'dra-intro' }, t('subuserNote')),
     accountGroup)
 
   return h('main', { className: 'dra-page' },
     h('div', { className: 'dra-headingRow' },
       h('h2', { className: 'dra-heading' }, t('title')),
-      h('span', { className: 'dra-tag', title: `@dsh-community/dsh-remote-access v${pluginVersion}` }, `v${pluginVersion}`)),
+    h('span', { className: 'dra-tag', title: `@jackguo0310/dsh-anywhere v${pluginVersion}` }, `v${pluginVersion}`)),
     h('p', { className: 'dra-intro' }, t('summary')),
     h('p', { className: 'dra-note' }, t('safetyBody')),
 

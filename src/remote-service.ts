@@ -27,9 +27,14 @@ type EntryUrlHost = {
 /** Hosts before that change still mint the same URL from their Connection service. */
 type ConnectionAuth = { authenticatedUrl?(baseUrl: string): string }
 
-/** The DSH project registry, read structurally so an older or newer Host still answers. */
-type WorkspaceRegistryEntry = { id?: string, workspaceId?: string, title?: string, path?: string, sessionIds?: string[] }
-type WorkspaceRegistry = { list(): WorkspaceRegistryEntry[] }
+/**
+ * The DSH project registry, read structurally so an older or newer Host still answers.
+ * DSH 0.4 removed `Workspace.path`: a workspace now owns an environment, and the
+ * default environment's main directory is the display path. Older hosts still answer `path`.
+ */
+type WorkspaceRegistryEntry = { id?: string, workspaceId?: string, title?: string, path?: string, defaultEnvironmentId?: string, sessionIds?: string[] }
+type WorkspaceEnvironments = { mainDirectory?(id: string): string }
+type WorkspaceRegistry = { list(): WorkspaceRegistryEntry[], environments?: WorkspaceEnvironments }
 
 /** Session titles live in the Host's own query service; DSH exposes no Remote endpoint for them. */
 type SessionTitleQuery = { readTitle(sessionId: string): Promise<{ title?: string } | undefined> }
@@ -177,7 +182,7 @@ export class RemoteAccessService extends TypertRemoteService {
     const stcpSecret = next.frp?.transport === 'stcp' ? await this.resolveCredential(next.frp.stcpSecretRef) : undefined
     const editor = this.ctx.get('configEditor') as ConfigEditor | undefined
     if (!editor) throw new Error('DSH configuration editor is unavailable.')
-    const entry = editor.entries().find((item) => item.options?.id === 'dsh-remote-access' || item.options?.name === '@dsh-community/dsh-remote-access')
+    const entry = editor.entries().find((item) => item.options?.id === 'dsh-remote-access' || item.options?.name === '@jackguo0310/dsh-anywhere')
     if (!entry) throw new Error('Remote access configuration entry was not found.')
     await editor.edit(entry, () => ({ ...next }))
     await this.startSavedTunnel(next, token, stcpSecret)
@@ -199,7 +204,7 @@ export class RemoteAccessService extends TypertRemoteService {
     const next = assertSafeConfig({ ...this.config, users, workspaceGrants: grants, version: this.config.version, adminConfigured: (await this.loadUsers()).some((user) => !!user.passwordHash) || users.length > 0 })
     const editor = this.ctx.get('configEditor') as ConfigEditor | undefined
     if (!editor) return
-    const entry = editor.entries().find((item) => item.options?.id === 'dsh-remote-access' || item.options?.name === '@dsh-community/dsh-remote-access')
+    const entry = editor.entries().find((item) => item.options?.id === 'dsh-remote-access' || item.options?.name === '@jackguo0310/dsh-anywhere')
     if (!entry) return
     await editor.edit(entry, () => ({ ...next }))
   }
@@ -242,10 +247,21 @@ export class RemoteAccessService extends TypertRemoteService {
   async listWorkspaces(): Promise<unknown> {
     const registry = this.ctx.get('workspaceRegistry') as WorkspaceRegistry | undefined
     if (!registry || typeof registry.list !== 'function') return { workspaces: [] }
+    const environments = registry.environments
+    const pathOf = (workspace: WorkspaceRegistryEntry): string => {
+      const environmentId = workspace.defaultEnvironmentId
+      if (typeof environmentId === 'string' && environmentId) {
+        try {
+          const directory = environments?.mainDirectory?.(environmentId)
+          if (typeof directory === 'string' && directory.length > 0) return directory
+        } catch { /* An older host has no environments; a stale id falls back to its own path. */ }
+      }
+      return typeof workspace.path === 'string' ? workspace.path : ''
+    }
     const workspaces = registry.list().flatMap((workspace) => {
       const workspaceId = typeof workspace.id === 'string' ? workspace.id : workspace.workspaceId
       if (!workspaceId) return []
-      const path = typeof workspace.path === 'string' ? workspace.path : ''
+      const path = pathOf(workspace)
       const title = typeof workspace.title === 'string' && workspace.title.length > 0 ? workspace.title : path || workspaceId
       return [{ workspaceId, title, path, sessionIds: [...(workspace.sessionIds ?? [])] }]
     })

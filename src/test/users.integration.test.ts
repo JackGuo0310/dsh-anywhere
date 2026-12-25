@@ -319,11 +319,17 @@ test('the session endpoint reports the signed-in user and subusers cannot reach 
 
 test('the workspace feed hides projects the user cannot see and keeps its own empty project', async () => {
   const workspaces = [
-    { workspaceId: 'ws-a', path: '/work/a', title: 'A', sessionIds: ['session-a'], createdAt: '', updatedAt: '' },
-    { workspaceId: 'ws-b', path: '/work/b', title: 'B', sessionIds: ['session-b'], createdAt: '', updatedAt: '' },
-    { workspaceId: 'ws-admin', path: '/work/admin', title: 'Admin', sessionIds: [], createdAt: '', updatedAt: '' },
-    { workspaceId: 'ws-new', path: '/work/new', title: 'New', sessionIds: [], createdAt: '', updatedAt: '' },
+    { workspaceId: 'ws-a', defaultEnvironmentId: 'env-a', path: '/work/a', title: 'A', sessionIds: ['session-a'], createdAt: '', updatedAt: '' },
+    { workspaceId: 'ws-b', defaultEnvironmentId: 'env-b', path: '/work/b', title: 'B', sessionIds: ['session-b'], createdAt: '', updatedAt: '' },
+    { workspaceId: 'ws-admin', defaultEnvironmentId: 'env-admin', path: '/work/admin', title: 'Admin', sessionIds: [], createdAt: '', updatedAt: '' },
+    { workspaceId: 'ws-new', defaultEnvironmentId: 'env-new', path: '/work/new', title: 'New', sessionIds: [], createdAt: '', updatedAt: '' },
   ]
+  const environments = workspaces.map((workspace) => ({
+    environmentId: workspace.defaultEnvironmentId,
+    resources: [{ kind: 'dir', path: workspace.path }],
+    createdAt: '',
+    updatedAt: '',
+  }))
   const upstream = createServer()
   const mux = new WebSocketServer({ server: upstream })
   mux.on('connection', (socket) => {
@@ -332,7 +338,7 @@ test('the workspace feed hides projects the user cannot see and keeps its own em
       if (message.type !== 'open' || message.endpoint !== 'workspace/follow') return
       socket.send(JSON.stringify({
         type: 'item', streamId: message.streamId,
-        value: { type: 'baseline', value: { items: workspaces, archivedSessionIds: ['session-b'], pinnedSessionIds: ['session-b'] } },
+        value: { type: 'baseline', value: { items: workspaces, environments, archivedSessionIds: ['session-b'], pinnedSessionIds: ['session-b'] } },
       }))
     })
   })
@@ -358,7 +364,7 @@ test('the workspace feed hides projects the user cannot see and keeps its own em
     gateway.transferWorkspaceOwnership('ws-new', aliceId)
     const alice = await loginAs(base, 'alice', 'alice-password-1')
     const socket = await openSocket(`ws://127.0.0.1:${gatewayPort}/api/remote.mux`, { cookie: alice.cookie, origin: base })
-    const frame = await new Promise<{ type: string, value: { type: string, value: { items: Array<{ workspaceId: string, sessionIds: string[] }>, archivedSessionIds: string[], pinnedSessionIds: string[] } } }>((resolve, reject) => {
+    const frame = await new Promise<{ type: string, value: { type: string, value: { items: Array<{ workspaceId: string, sessionIds: string[] }>, environments: Array<{ environmentId: string, resources: Array<{ kind: string, path: string }> }>, archivedSessionIds: string[], pinnedSessionIds: string[] } } }>((resolve, reject) => {
       socket.once('message', (raw) => resolve(JSON.parse(raw.toString())))
       socket.once('error', reject)
       socket.send(JSON.stringify({ type: 'open', streamId: 's1', endpoint: 'workspace/follow', payload: { args: {} } }))
@@ -370,6 +376,9 @@ test('the workspace feed hides projects the user cannot see and keeps its own em
     const items = frame.value.value.items
     assert.deepEqual(items.map((item) => item.workspaceId).sort(), ['ws-a', 'ws-new'])
     assert.deepEqual(items.find((item) => item.workspaceId === 'ws-a')?.sessionIds, ['session-a'])
+    // DSH 0.4 pairs every delivered workspace with its default environment, in item order.
+    assert.deepEqual(frame.value.value.environments.map((environment) => environment.environmentId), ['env-a', 'env-new'])
+    assert.deepEqual(frame.value.value.environments[0]?.resources, [{ kind: 'dir', path: '/work/a' }])
     assert.deepEqual(frame.value.value.archivedSessionIds, [])
     assert.deepEqual(frame.value.value.pinnedSessionIds, [])
   } finally {
@@ -517,7 +526,7 @@ test('host RPC: user CRUD and ownership transfer never expose hashes', async () 
     async set(ref: string, value: string) { values.set(ref, value) },
   }
   const configEditor = {
-    entries: () => [{ options: { id: 'dsh-remote-access', name: '@dsh-community/dsh-remote-access' } }],
+    entries: () => [{ options: { id: 'dsh-remote-access', name: '@jackguo0310/dsh-anywhere' } }],
     async edit(_entry: unknown, change: (current: Record<string, unknown>) => Record<string, unknown>) {
       const saved = change({})
       persistedUsers = (saved.users as unknown[]) ?? []

@@ -1,6 +1,6 @@
 import { dictionaries, localeNamespace } from './locale.generated.js';
 import { pluginVersion } from './version.generated.js';
-const packageId = '@dsh-community/dsh-remote-access';
+const packageId = '@jackguo0310/dsh-anywhere';
 const sectionId = 'dsh-remote-access';
 const remoteNamespace = 'dshRemoteAccess';
 const defaults = {
@@ -299,8 +299,8 @@ function SettingsSection({ t, call, React }) {
     // A subuser has nothing to configure here: every setting below belongs to the
     // administrator, so the page shows only the account row and sign-out.
     if (!isAdmin)
-        return h('main', { className: 'dra-page' }, h('div', { className: 'dra-headingRow' }, h('h2', { className: 'dra-heading' }, t('title')), h('span', { className: 'dra-tag', title: `@dsh-community/dsh-remote-access v${pluginVersion}` }, `v${pluginVersion}`)), h('p', { className: 'dra-intro' }, t('subuserNote')), accountGroup);
-    return h('main', { className: 'dra-page' }, h('div', { className: 'dra-headingRow' }, h('h2', { className: 'dra-heading' }, t('title')), h('span', { className: 'dra-tag', title: `@dsh-community/dsh-remote-access v${pluginVersion}` }, `v${pluginVersion}`)), h('p', { className: 'dra-intro' }, t('summary')), h('p', { className: 'dra-note' }, t('safetyBody')), 
+        return h('main', { className: 'dra-page' }, h('div', { className: 'dra-headingRow' }, h('h2', { className: 'dra-heading' }, t('title')), h('span', { className: 'dra-tag', title: `@jackguo0310/dsh-anywhere v${pluginVersion}` }, `v${pluginVersion}`)), h('p', { className: 'dra-intro' }, t('subuserNote')), accountGroup);
+    return h('main', { className: 'dra-page' }, h('div', { className: 'dra-headingRow' }, h('h2', { className: 'dra-heading' }, t('title')), h('span', { className: 'dra-tag', title: `@jackguo0310/dsh-anywhere v${pluginVersion}` }, `v${pluginVersion}`)), h('p', { className: 'dra-intro' }, t('summary')), h('p', { className: 'dra-note' }, t('safetyBody')), 
     // Status
     h('section', { className: 'dra-group', key: 'status' }, h('h3', { className: 'dra-groupTitle' }, t('overviewTitle')), row('gatewayRunning', null, status.running ? tag(t('yes'), 'success') : tag(t('no'))), row('administratorReady', null, status.administratorConfigured ? tag(t('yes'), 'success') : tag(t('no'), 'warn')), row('listenAddress', null, h('span', { className: 'dra-value' }, status.bound?.length ? status.bound.join(' · ') : t('notRunning'))), row('tunnelState', null, h('span', { className: 'dra-value' }, tunnelLabel())), h('div', { className: 'dra-actions', key: 'status-actions' }, button('refreshStatus', () => void invoke('status'), { outline: true }), areaFeedback('overview'))), 
     // Access configuration

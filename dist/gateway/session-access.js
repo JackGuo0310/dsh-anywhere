@@ -188,7 +188,7 @@ export class MuxFilter {
         const message = parsed;
         if (message.type !== 'open' || typeof message.streamId !== 'string' || typeof message.endpoint !== 'string')
             return;
-        this.streams.set(message.streamId, { endpoint: message.endpoint, workspaces: new Map(), order: [], archived: [], pinned: [], deliveredBaseline: false });
+        this.streams.set(message.streamId, { endpoint: message.endpoint, workspaces: new Map(), environments: new Map(), order: [], archived: [], pinned: [], deliveredBaseline: false });
     }
     /** Forget a finished stream so long-lived connections do not accumulate state. */
     noteStreamEnd(parsed) {
@@ -257,22 +257,40 @@ export class MuxFilter {
                 return;
             const record = baseline;
             stream.workspaces.clear();
+            stream.environments.clear();
             stream.order = [];
             if (Array.isArray(record.items)) {
                 for (const item of record.items)
                     this.upsertWorkspace(stream, item);
+            }
+            if (Array.isArray(record.environments)) {
+                for (const environment of record.environments)
+                    this.upsertEnvironment(stream, environment);
             }
             stream.archived = Array.isArray(record.archivedSessionIds) ? record.archivedSessionIds.filter((id) => typeof id === 'string') : [];
             stream.pinned = Array.isArray(record.pinnedSessionIds) ? record.pinnedSessionIds.filter((id) => typeof id === 'string') : [];
             return;
         }
         if (frame.type === 'upsert') {
+            this.upsertEnvironment(stream, frame.defaultEnv);
             this.upsertWorkspace(stream, frame.workspace);
             return;
         }
         if (frame.type === 'remove' && typeof frame.workspaceId === 'string') {
+            const removed = stream.workspaces.get(frame.workspaceId);
+            const environmentId = removed?.defaultEnvironmentId;
+            if (typeof environmentId === 'string')
+                stream.environments.delete(environmentId);
             stream.workspaces.delete(frame.workspaceId);
             stream.order = stream.order.filter((id) => id !== frame.workspaceId);
+            return;
+        }
+        if (frame.type === 'environment') {
+            this.upsertEnvironment(stream, frame.environment);
+            return;
+        }
+        if (frame.type === 'environmentRemoved' && typeof frame.environmentId === 'string') {
+            stream.environments.delete(frame.environmentId);
             return;
         }
         if (frame.type === 'order' && Array.isArray(frame.workspaceIds)) {
@@ -287,6 +305,14 @@ export class MuxFilter {
             stream.pinned = frame.pinnedSessionIds.filter((id) => typeof id === 'string');
         }
     }
+    upsertEnvironment(stream, value) {
+        if (!value || typeof value !== 'object' || Array.isArray(value))
+            return;
+        const environment = value;
+        if (typeof environment.environmentId !== 'string' || !environment.environmentId)
+            return;
+        stream.environments.set(environment.environmentId, { ...environment, environmentId: environment.environmentId });
+    }
     upsertWorkspace(stream, value) {
         if (!value || typeof value !== 'object' || Array.isArray(value))
             return;
@@ -300,12 +326,26 @@ export class MuxFilter {
         this.options.onWorkspaceSessions?.(view.workspaceId, sessionIds);
     }
     workspaceBaseline(stream) {
-        const visible = [...stream.workspaces.values()].filter((workspace) => this.options.isWorkspaceVisible(workspace));
+        // A DSH 0.4 workspace owns a default environment. The browser's complete
+        // baseline pairs every visible workspace with that environment, so withhold
+        // a workspace whose environment has not arrived (or was just removed) until
+        // both are present again. Legacy hosts without environments keep working.
+        const visible = [...stream.workspaces.values()].filter((workspace) => this.options.isWorkspaceVisible(workspace)
+            && (typeof workspace.defaultEnvironmentId !== 'string' || stream.environments.has(workspace.defaultEnvironmentId)));
         const visibleIds = new Set(visible.map((workspace) => workspace.workspaceId));
         const ordered = [...stream.order.filter((id) => visibleIds.has(id)), ...visible.map((workspace) => workspace.workspaceId).filter((id) => !stream.order.includes(id))];
         const byId = new Map(visible.map((workspace) => [workspace.workspaceId, workspace]));
+        const items = ordered.flatMap((id) => { const workspace = byId.get(id); return workspace ? [filterWorkspaceView(workspace, this.options.isSessionVisible)] : []; });
+        const environments = items.flatMap((workspace) => {
+            const environmentId = workspace.defaultEnvironmentId;
+            if (typeof environmentId !== 'string')
+                return [];
+            const environment = stream.environments.get(environmentId);
+            return environment ? [environment] : [];
+        });
         return {
-            items: ordered.flatMap((id) => { const workspace = byId.get(id); return workspace ? [filterWorkspaceView(workspace, this.options.isSessionVisible)] : []; }),
+            items,
+            environments,
             archivedSessionIds: stream.archived.filter((id) => this.options.isSessionVisible(id)),
             pinnedSessionIds: stream.pinned.filter((id) => this.options.isSessionVisible(id)),
         };

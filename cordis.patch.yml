@@ -1,6 +1,6 @@
 - insert:
     - id: dsh-remote-access
-      name: '@dsh-community/dsh-remote-access'
+      name: '@jackguo0310/dsh-anywhere'
       config:
         enabled: false
         listenHost: '127.0.0.1'

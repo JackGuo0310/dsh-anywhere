@@ -63,6 +63,7 @@ export declare class MuxFilter {
     /** Filter one Host frame; returns null when the whole frame must be dropped. */
     filterServerMessage(parsed: unknown): unknown | null;
     private applyWorkspaceFrame;
+    private upsertEnvironment;
     private upsertWorkspace;
     private workspaceBaseline;
 }
